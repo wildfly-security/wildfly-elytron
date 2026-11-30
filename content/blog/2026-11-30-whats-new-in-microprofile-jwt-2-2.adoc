@@ -1,0 +1,60 @@
+---
+layout: post
+title: "What's new in MicroProfile JWT 2.2"
+date: 2026-11-30
+tags: microprofile,jwt,security,wildfly,smallrye
+synopsis: MicroProfile JWT 2.2 changes what happens when no signature algorithm is configured. Here is what changes, what stays the same, and where it landed in WildFly.
+author: rawojeda
+---
+
+:toc: macro
+:toc-title:
+
+toc::[]
+
+== Introduction
+
+MicroProfile JWT 2.2 is part of MicroProfile 7.2.
+It is a small release with a single functional change, but one that can alter which tokens your application accepts: what happens when you do not configure a signature algorithm.
+This post explains the change, how it affects existing applications, and how to keep control of it.
+
+== The change
+
+When you verify a JWT with MicroProfile JWT, the `mp.jwt.verify.publickey.algorithm` property tells the runtime which signature algorithm to expect.
+Before 2.2, leaving it unset meant `RS256` only, so a token signed with `ES256` was rejected unless you configured the property.
+
+In 2.2, when no algorithm is configured, both `RS256` and `ES256` are accepted.
+The release plan describes it as supporting both signature algorithms if none has been configured.
+
+Support for other asymmetric algorithms, such as `RS512` or `ES512`, remains optional in the specification.
+
+== Why it matters
+
+An application that relied on the default used to accept only `RS256`.
+After the upgrade, the same configuration also accepts `ES256`.
+If your verification key is an RSA key and your identity provider only issues `RS256` tokens, nothing visible changes.
+If you rely on the runtime rejecting `ES256` tokens, or you want the accepted algorithms to be obvious from your configuration, you should now say so explicitly.
+
+The property also has a second role in the specification: it is a hint for reading public keys in PKCS#8 PEM format, because RSA and EC public keys in that format can both use the same `BEGIN PUBLIC KEY` header.
+Setting the algorithm tells the implementation which kind of key to expect.
+The specification also recommends using the property to restrict the accepted signature algorithm: when it is set, only that algorithm should be accepted.
+
+To keep accepting only `RS256`, set the property explicitly:
+
+[source,properties]
+----
+mp.jwt.verify.publickey.algorithm=RS256
+----
+
+== Availability in WildFly
+
+The WildFly `main` branch now includes MicroProfile Platform 7.2, which brings MicroProfile JWT 2.2 together with the SmallRye JWT 5.0 implementation.
+It will be part of an upcoming WildFly release.
+
+If you are upgrading an application that uses the `microprofile-jwt-smallrye` subsystem, check whether it sets `mp.jwt.verify.publickey.algorithm`, and decide whether the new default is what you want.
+
+== Resources
+
+* link:https://projects.eclipse.org/projects/technology.microprofile/releases/jwt-2.2/review[MicroProfile JWT 2.2 release review]
+* link:https://github.com/microprofile/microprofile-jwt-auth[MicroProfile JWT specification repository]
+* link:https://github.com/wildfly/wildfly/pull/20666[wildfly/wildfly#20666: Implement MicroProfile Platform 7.2]
