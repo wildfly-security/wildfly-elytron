@@ -30,7 +30,6 @@ import org.wildfly.security.authz.Attributes;
 import org.wildfly.security.authz.AuthorizationIdentity;
 import org.wildfly.security.credential.Credential;
 import org.wildfly.security.evidence.BearerTokenEvidence;
-import org.wildfly.security.evidence.CommonTokenEvidence;
 import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.Evidence;
 
@@ -240,8 +239,8 @@ public final class TokenSecurityRealm implements SecurityRealm {
             } catch (RealmUnavailableException rue) {
                 throw rue;
             } catch (Exception unknown) {
-                ElytronMessages.log.debugf(unknown, "Failed to validate token evidence [%s]",
-                    ((CommonTokenEvidence) evidence).getToken());
+                ElytronMessages.log.debugf(unknown, "Failed to validate token evidence of type [%s]",
+                    evidence.getClass().getSimpleName());
             }
             return null;
         }

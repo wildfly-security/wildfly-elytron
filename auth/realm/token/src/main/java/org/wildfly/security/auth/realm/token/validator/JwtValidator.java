@@ -234,13 +234,13 @@ public class JwtValidator implements TokenValidator {
         String signedData = parts[0] + "." + parts[1];
         byte[] signedDataBytes = signedData.getBytes();
 
-        // Decode the signature part
-        byte[] jwsSignatureBytes = Base64.getUrlDecoder().decode(parts[2]);
 
         // IMPORTANT: Convert JWS P1363 signature format to DER format
         // java.security.Signature "SHA256withECDSA" expects ASN.1/DER encoding.
         String headerAlg = null;
         try {
+            // Decode the signature part
+            byte[] jwsSignatureBytes = Base64.getUrlDecoder().decode(parts[2]);
             byte[] derSignature = convertP1363ToDER(jwsSignatureBytes);
 
             // Decode the header. Retrieve the EC hashDesignator. Lookup the
@@ -287,6 +287,8 @@ public class JwtValidator implements TokenValidator {
             throw log.invalidPublicKeyUsedInValidation(eee.getMessage());
         } catch (SignatureException eeee) {
             throw log.unableToValidateSignature(eeee.getMessage());
+        } catch (Exception cause) {
+            throw log.tokenRealmJwtSignatureCheckFailed(cause);
         }
     }
 

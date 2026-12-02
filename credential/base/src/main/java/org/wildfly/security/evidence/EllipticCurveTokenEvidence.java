@@ -31,7 +31,7 @@ public class EllipticCurveTokenEvidence extends CommonTokenEvidence {
      * Table for elliptic curves
      *         "secp256r1" >> ES256 >> "SHA256withECDSA"  SHA-256
      *         "secp384r1" >> ES384 >> "SHA384withECDSA"  SHA-384
-     *         "secp521r1" >> ES521 >> "SHA512withECDSA"  SHA-512
+     *         "secp521r1" >> ES512 >> "SHA512withECDSA"  SHA-512
      *
      * @param hashDesignator  designator for the cryptographic hash function
      * @return the corresponding digital signature algorithm; null when none found

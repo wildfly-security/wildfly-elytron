@@ -1,3 +1,8 @@
+/*
+ * Copyright The WildFly Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.wildfly.security.auth.realm.token;
 
 import java.net.URL;
@@ -36,7 +41,10 @@ public class EllipticCurveTokenTest {
 
     @Test
     public void testNimbusdsSignatureES256Test() throws Exception {
-        KeyPair keyPair = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        // pin the curve: without initialize() the default EC curve depends on the JDK (P-256 on 17, P-384 on 21+)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("EC");
+        keyPairGenerator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
         ByteStringBuilder publicKeyPem = new ByteStringBuilder();
         Pem.generatePemPublicKey(publicKeyPem, keyPair.getPublic());
 
@@ -59,7 +67,10 @@ public class EllipticCurveTokenTest {
 
     @Test
     public void testNimbusdsSignatureES384Test() throws Exception {
-        KeyPair keyPair = KeyPairGenerator.getInstance("EC").generateKeyPair();
+        // pin the curve: without initialize() the default EC curve depends on the JDK (P-256 on 17, P-384 on 21+)
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("EC");
+        keyPairGenerator.initialize(new ECGenParameterSpec("secp384r1"));
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
         ByteStringBuilder publicKeyPem = new ByteStringBuilder();
         Pem.generatePemPublicKey(publicKeyPem, keyPair.getPublic());
 
