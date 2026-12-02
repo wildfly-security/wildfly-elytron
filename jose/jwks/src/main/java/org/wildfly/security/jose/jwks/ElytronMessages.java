@@ -6,8 +6,8 @@
 package org.wildfly.security.jose.jwks;
 
 import static org.jboss.logging.Logger.Level.DEBUG;
-import static org.jboss.logging.Logger.Level.ERROR;
 import static org.jboss.logging.Logger.Level.TRACE;
+import static org.jboss.logging.Logger.Level.WARN;
 
 import java.net.URL;
 import java.util.Set;
@@ -29,26 +29,30 @@ import org.jboss.logging.annotations.ValidIdRanges;
  */
 @MessageLogger(projectCode = "ELY", length = 5)
 @ValidIdRanges({
-        @ValidIdRange(min = 25000, max = 25999)
+        @ValidIdRange(min = 29000, max = 29999)
 })
 interface ElytronMessages extends BasicLogger {
 
     ElytronMessages log = Logger.getMessageLogger(ElytronMessages.class, "org.wildfly.security.jose.jwks");
 
     @LogMessage(level = DEBUG)
-    @Message(id = 25000, value = "JWKS fetch rate-limited for URL '%s' (last fetch at %d ms)")
+    @Message(id = 29000, value = "JWKS fetch rate-limited for URL '%s' (last fetch at %d ms)")
     void jwksRateLimited(URL url, long lastFetchTimeMs);
 
-    @LogMessage(level = ERROR)
-    @Message(id = 25001, value = "Failed to fetch JWKS from URL '%s'")
+    @LogMessage(level = WARN)
+    @Message(id = 29001, value = "Failed to fetch JWKS from URL '%s'")
     void jwksFetchFailed(URL url, @Cause Throwable cause);
 
     @LogMessage(level = TRACE)
-    @Message(id = 25002, value = "Sending request to retrieve JWKS from URL '%s'")
+    @Message(id = 29002, value = "Sending request to retrieve JWKS from URL '%s'")
     void jwksFetchStarting(URL url);
 
     @LogMessage(level = DEBUG)
-    @Message(id = 25003, value = "JWKS successfully retrieved from URL '%s'. Kids: %s")
+    @Message(id = 29003, value = "JWKS successfully retrieved from URL '%s'. Kids: %s")
     void jwksFetchSucceeded(URL url, Set<String> kids);
+
+    @LogMessage(level = DEBUG)
+    @Message(id = 29004, value = "Ignoring JWK with kid '%s' that cannot be used")
+    void jwkIgnored(String kid, @Cause Throwable cause);
 
 }

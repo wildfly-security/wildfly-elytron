@@ -21,6 +21,7 @@ package org.wildfly.security.auth.realm.token;
 import org.wildfly.common.Assert;
 import org.wildfly.security.auth.principal.NamePrincipal;
 import org.wildfly.security.auth.realm.token._private.ElytronMessages;
+import org.wildfly.security.auth.realm.token.validator.JwtValidator;
 import org.wildfly.security.auth.server.RealmIdentity;
 import org.wildfly.security.auth.server.RealmUnavailableException;
 import org.wildfly.security.auth.server.SecurityRealm;
@@ -92,7 +93,7 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
     @Override
     public SupportLevel getEvidenceVerifySupport(Class<? extends Evidence> evidenceType, String algorithmName) throws RealmUnavailableException {
-        if (strategy.supportsEvidence(evidenceType)) {
+        if (isSupportedEvidence(evidenceType)) {
             return SupportLevel.POSSIBLY_SUPPORTED;
         }
         return SupportLevel.UNSUPPORTED;
@@ -112,6 +113,14 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
     private boolean isEllipticCurveEvidence(Class<?> evidenceType) {
         return EllipticCurveTokenEvidence.class.equals(evidenceType);
+    }
+
+    /**
+     * Bearer tokens are supported by every validator, as before; elliptic curve token evidence only by a
+     * {@link JwtValidator}, the only validator able to verify it.
+     */
+    private boolean isSupportedEvidence(Class<? extends Evidence> evidenceType) {
+        return isBearerTokenEvidence(evidenceType) || (isEllipticCurveEvidence(evidenceType) && strategy instanceof JwtValidator);
     }
 
     /**
@@ -196,7 +205,7 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
         @Override
         public SupportLevel getEvidenceVerifySupport(Class<? extends Evidence> evidenceType, String algorithmName) throws RealmUnavailableException {
-            if (strategy.supportsEvidence(evidenceType)) {
+            if (isSupportedEvidence(evidenceType)) {
                 return SupportLevel.SUPPORTED;
             }
 
@@ -220,7 +229,13 @@ public final class TokenSecurityRealm implements SecurityRealm {
             }
 
             try {
-                setClaims(strategy.validate(evidence));
+                if (isBearerTokenEvidence(evidence)) {
+                    setClaims(strategy.validate(BearerTokenEvidence.class.cast(evidence)));
+                } else if (strategy instanceof JwtValidator) {
+                    setClaims(((JwtValidator) strategy).validate(evidence));
+                } else {
+                    return null;
+                }
                 return this.claims;
             } catch (RealmUnavailableException rue) {
                 throw rue;

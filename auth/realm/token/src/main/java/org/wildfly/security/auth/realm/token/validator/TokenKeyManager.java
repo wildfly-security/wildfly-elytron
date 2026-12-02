@@ -16,6 +16,8 @@ import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 
+import jakarta.json.Json;
+
 import org.wildfly.security.jose.jwk.JsonWebKeySetUtil;
 import org.wildfly.security.jose.jwks.JwksCache;
 import org.wildfly.security.jose.jwks.JwksConfig;
@@ -35,7 +37,12 @@ class TokenKeyManager {
     private final PublicKey defaultPublicKey;
     private final URL jkuFallbackUrl;
     private final URL publicKeyUrl;
+    /** RSA keys from {@code jku} / {@link #jkuFallbackUrl}, used for bearer (RSA signed) tokens. */
     private final JwksCache jwksCache;
+
+    /** EC keys from {@code jku} / {@link #jkuFallbackUrl}, used only for elliptic curve token evidence, so that an
+     * EC key can never replace the RSA key a bearer token needs (and vice versa) when both share a {@code kid}. */
+    private final JwksCache ecJwksCache;
 
     /** Backs {@link #publicKeyUrl}. A separate instance from {@link #jwksCache}:
      * different content format (single PEM key, not a JWKS document). */
@@ -54,16 +61,14 @@ class TokenKeyManager {
         HostnameVerifier hv = hostnameVerifier != null ? hostnameVerifier : HttpsURLConnection.getDefaultHostnameVerifier();
 
         if (sslContext != null) {
-            this.jwksCache = new JwksCache(JwksConfig.builder()
-                    .fetcher(new JdkJwksFetcher(sslContext, hv, connectionTimeout, readTimeout))
-                    .keyFilter(JsonWebKeySetUtil.SUPPORTED_KEY_TYPE)
-                    .cacheTtlMs(updateTimeout)
-                    .minTimeBetweenRequestsMs(minTimeBetweenRequests)
-                    .preserveStaleOnFailure(false)
-                    .build());
+            this.jwksCache = jkuCache("RSA", sslContext, hv, updateTimeout, connectionTimeout, readTimeout,
+                    minTimeBetweenRequests);
+            this.ecJwksCache = jkuCache("EC", sslContext, hv, updateTimeout, connectionTimeout, readTimeout,
+                    minTimeBetweenRequests);
         } else {
             log.tokenRealmJwtNoSSLIgnoringJku();
             this.jwksCache = null;
+            this.ecJwksCache = null;
         }
 
         if (sslContext != null && publicKeyUrl != null) {
@@ -77,10 +82,21 @@ class TokenKeyManager {
         } else {
             this.publicKeyUrlCache = null;
         }
+    }
 
-        if (allowedJkuValues.isEmpty()) {
-            log.allowedJkuValuesNotConfigured();
-        }
+    /**
+     * Creates the cache of the keys of the given type ({@code RSA} or {@code EC}) from JWK Set URLs. A failed refresh
+     * keeps the keys already cached until they expire.
+     */
+    private static JwksCache jkuCache(String keyType, SSLContext sslContext, HostnameVerifier hostnameVerifier,
+                                      long updateTimeout, int connectionTimeout, int readTimeout, int minTimeBetweenRequests) {
+        return new JwksCache(JwksConfig.builder()
+                .fetcher(new JdkJwksFetcher(sslContext, hostnameVerifier, connectionTimeout, readTimeout))
+                .keyFilter(JsonWebKeySetUtil.SUPPORTED_KEY_TYPE.and(jwk -> keyType.equals(jwk.getKeyType())))
+                .cacheTtlMs(updateTimeout)
+                .minTimeBetweenRequestsMs(minTimeBetweenRequests)
+                .preserveStaleOnFailure(false)
+                .build());
     }
 
     /**
@@ -100,9 +116,12 @@ class TokenKeyManager {
      * @param jku the token's {@code jku} header value, or {@code null}
      * @param forceRefresh if {@code true}, bypasses TTL-based cache freshness for whichever URL-backed
      *                      source ends up being consulted (still subject to that source's rate limiter)
+     * @param ellipticCurve {@code true} to resolve remote JWK Set keys of type EC (elliptic curve token evidence),
+     *                      {@code false} to resolve remote JWK Set keys of type RSA (bearer token evidence)
      * @return the resolved public key, or {@code null} if none could be resolved
      */
-    PublicKey resolve(String kid, String jku, boolean forceRefresh) {
+    PublicKey resolve(String kid, String jku, boolean forceRefresh, boolean ellipticCurve) {
+        JwksCache cache = ellipticCurve ? ecJwksCache : jwksCache;
         if (kid == null) {
             if (publicKeyUrlCache != null) {
                 PublicKey remoteKey = publicKeyUrlCache.getAnyKey(publicKeyUrl, forceRefresh);
@@ -117,13 +136,9 @@ class TokenKeyManager {
             }
             return defaultPublicKey;
         }
-        if (kid.isEmpty()) {
-            log.debug("Empty kid claim. Cannot resolve key.");
-            return null;
-        }
         if (jku != null) {
-            if (jwksCache == null) {
-                log.debugf("Cannot validate token with jku [%s]. SSL is not configured and jku claim is not supported.", jku);
+            if (cache == null) {
+                log.debugf("Cannot validate token with jku [%s]. SSL is not configured and jku claim is not supported.", Json.createValue(jku));
                 return null;
             }
             if (!allowedJkuValues.contains(jku)) {
@@ -131,7 +146,7 @@ class TokenKeyManager {
                 return null;
             }
             try {
-                return jwksCache.getPublicKey(kid, new URL(jku), forceRefresh);
+                return cache.getPublicKey(kid, new URL(jku), forceRefresh);
             } catch (MalformedURLException e) {
                 log.debug("Invalid jku URL.");
                 return null;
@@ -142,7 +157,13 @@ class TokenKeyManager {
                 return res;
             }
             if (jkuFallbackUrl != null) {
-                if (jwksCache == null) {
+                if (kid.isEmpty()) {
+                    // an empty kid is looked up like any other kid in the token's jku and in the named keys,
+                    // but it is never resolved against the fallback JWK Set URL
+                    log.debug("Empty kid claim. Cannot resolve key.");
+                    return null;
+                }
+                if (cache == null) {
                     log.debugf("Cannot use jku fallback URL [%s]. SSL is not configured.", jkuFallbackUrl);
                     return null;
                 }
@@ -150,7 +171,7 @@ class TokenKeyManager {
                     log.debug("Cannot validate token, jku fallback URL is not allowed");
                     return null;
                 }
-                return jwksCache.getPublicKey(kid, jkuFallbackUrl, forceRefresh);
+                return cache.getPublicKey(kid, jkuFallbackUrl, forceRefresh);
             }
             if (namedKeys.isEmpty()) {
                 log.debug("Cannot validate token with kid claim.");

@@ -23,6 +23,11 @@ import java.util.Map;
  * pluggable {@link JwksKeySetParser} (JWKS/JSON by default), and caches the result per URL with
  * configurable TTL and rate limiting.
  *
+ * <p>Fetched keys are used until {@code max(cacheTtlMs, minTimeBetweenRequestsMs)} after they were fetched, so they
+ * never expire while a new fetch is not allowed yet. A failed fetch keeps the keys already cached: with
+ * {@code preserveStaleOnFailure} they stay in use as if they had just been fetched, otherwise only until they expire.
+ * The next attempt waits for {@code minTimeBetweenRequestsMs}.
+ *
  * @author <a href="mailto:rojeda@redhat.com">Raul Ojeda Robles</a>
  */
 public class JwksCache {
@@ -65,38 +70,7 @@ public class JwksCache {
             return null;
         }
         checkNotNullParam("url", url);
-
-        CacheEntry cacheEntry = getOrCreateEntry(url);
-
-        // ORDERING: Always prioritize an up-to-date map
-        long lastFetchMs = cacheEntry.lastFetchTimeMs;
-        Map<String, PublicKey> keys = cacheEntry.keys;
-        long now = System.currentTimeMillis();
-
-        if (!forceRefresh && !needsRefetch(keys, kid, lastFetchMs, now)) {
-            return keys.get(kid);
-        }
-
-        if (isRateLimited(lastFetchMs, now)) {
-            log.jwksRateLimited(url, lastFetchMs);
-            return keys.get(kid);
-        }
-
-        synchronized (cacheEntry) {
-            keys = cacheEntry.keys;
-            lastFetchMs = cacheEntry.lastFetchTimeMs;
-            now = System.currentTimeMillis();
-
-            if (!forceRefresh && !needsRefetch(keys, kid, lastFetchMs, now)) {
-                return keys.get(kid);
-            }
-            if (isRateLimited(lastFetchMs, now)) {
-                return keys.get(kid);
-            }
-
-            fetchAndUpdate(cacheEntry, url, now);
-            return cacheEntry.keys.get(kid);
-        }
+        return getKeys(url, kid, forceRefresh).get(kid);
     }
 
     /**
@@ -124,38 +98,7 @@ public class JwksCache {
      */
     public PublicKey getAnyKey(URL url, boolean forceRefresh) {
         checkNotNullParam("url", url);
-
-        CacheEntry cacheEntry = getOrCreateEntry(url);
-
-        // ORDERING: Always prioritize an up-to-date map
-        long lastFetchMs = cacheEntry.lastFetchTimeMs;
-        Map<String, PublicKey> keys = cacheEntry.keys;
-        long now = System.currentTimeMillis();
-
-        if (!forceRefresh && !needsRefetch(keys, null, lastFetchMs, now)) {
-            return firstValue(keys);
-        }
-
-        if (isRateLimited(lastFetchMs, now)) {
-            log.jwksRateLimited(url, lastFetchMs);
-            return firstValue(keys);
-        }
-
-        synchronized (cacheEntry) {
-            keys = cacheEntry.keys;
-            lastFetchMs = cacheEntry.lastFetchTimeMs;
-            now = System.currentTimeMillis();
-
-            if (!forceRefresh && !needsRefetch(keys, null, lastFetchMs, now)) {
-                return firstValue(keys);
-            }
-            if (isRateLimited(lastFetchMs, now)) {
-                return firstValue(keys);
-            }
-
-            fetchAndUpdate(cacheEntry, url, now);
-            return firstValue(cacheEntry.keys);
-        }
+        return firstValue(getKeys(url, null, forceRefresh));
     }
 
     /**
@@ -170,49 +113,112 @@ public class JwksCache {
 
         CacheEntry cacheEntry = getOrCreateEntry(url);
         synchronized (cacheEntry) {
-            fetchAndUpdate(cacheEntry, url, System.currentTimeMillis());
+            fetchAndUpdate(cacheEntry, url);
+        }
+    }
+
+    /**
+     * Returns the keys to look up {@code kid} in (any key if {@code kid} is {@code null}), fetching them when needed
+     * and allowed by the rate limiter.
+     */
+    private Map<String, PublicKey> getKeys(URL url, String kid, boolean forceRefresh) {
+        CacheEntry cacheEntry = getOrCreateEntry(url);
+
+        // ORDERING: Always prioritize an up-to-date map
+        long fetchTimeMs = cacheEntry.fetchTimeMs;
+        Map<String, PublicKey> keys = cacheEntry.keys;
+        long now = System.currentTimeMillis();
+
+        if (!forceRefresh && !needsRefetch(keys, kid, fetchTimeMs, now)) {
+            return keys;
+        }
+
+        if (isRateLimited(cacheEntry.lastAttemptMs, now)) {
+            log.jwksRateLimited(url, cacheEntry.lastAttemptMs);
+            // may include keys from a fetch that just completed
+            return usableKeys(cacheEntry, now);
+        }
+
+        synchronized (cacheEntry) {
+            // another thread may have fetched while this one was waiting
+            fetchTimeMs = cacheEntry.fetchTimeMs;
+            keys = cacheEntry.keys;
+            now = System.currentTimeMillis();
+
+            if (!forceRefresh && !needsRefetch(keys, kid, fetchTimeMs, now)) {
+                return keys;
+            }
+            if (isRateLimited(cacheEntry.lastAttemptMs, now)) {
+                return usableKeys(cacheEntry, now);
+            }
+
+            fetchAndUpdate(cacheEntry, url);
+            return usableKeys(cacheEntry, cacheEntry.lastAttemptMs);
         }
     }
 
     private CacheEntry getOrCreateEntry(URL url) {
         synchronized (entries) {
-            CacheEntry entry = entries.get(url);
+            // a cache shared across URLs keeps a single entry (null key), whatever the URL
+            URL key = config.isSharedAcrossUrls() ? null : url;
+            CacheEntry entry = entries.get(key);
             if (entry == null) {
                 entry = new CacheEntry();
-                entries.put(url, entry);
+                entries.put(key, entry);
             }
             return entry;
         }
     }
 
-    private boolean needsRefetch(Map<String, PublicKey> keys, String kid, long lastFetchMs, long now) {
-        if (lastFetchMs == 0) {
+    private boolean needsRefetch(Map<String, PublicKey> keys, String kid, long fetchTimeMs, long now) {
+        if (fetchTimeMs == 0 || now - fetchTimeMs >= config.getCacheTtlMs()) {
             return true;
         }
-        boolean ttlExpired = lastFetchMs + config.getCacheTtlMs() <= now;
-        return (kid != null && !keys.containsKey(kid)) || ttlExpired;
+        return kid != null && !keys.containsKey(kid);
     }
 
-    private boolean isRateLimited(long lastFetchMs, long now) {
-        return lastFetchMs > 0 && lastFetchMs + config.getMinTimeBetweenRequestsMs() > now;
+    private boolean isRateLimited(long lastAttemptMs, long now) {
+        return lastAttemptMs > 0 && now - lastAttemptMs < config.getMinTimeBetweenRequestsMs();
     }
 
-    private void fetchAndUpdate(CacheEntry cacheEntry, URL url, long now) {
+    /**
+     * The cached keys, or none once they expired: keys are used until the later of their TTL and the minimum time
+     * between requests, so that they never expire while a new fetch is not allowed yet.
+     */
+    private Map<String, PublicKey> usableKeys(CacheEntry cacheEntry, long now) {
+        // ORDERING: Always prioritize an up-to-date map
+        long fetchTimeMs = cacheEntry.fetchTimeMs;
+        Map<String, PublicKey> keys = cacheEntry.keys;
+        if (fetchTimeMs == 0) {
+            return keys;
+        }
+        // never negative: with a negative TTL keys are refetched each time, but the fetched keys are used
+        long lifetimeMs = Math.max(0, Math.max(config.getCacheTtlMs(), config.getMinTimeBetweenRequestsMs()));
+        return now - fetchTimeMs <= lifetimeMs ? keys : Collections.emptyMap();
+    }
+
+    private void fetchAndUpdate(CacheEntry cacheEntry, URL url) {
         try {
             log.jwksFetchStarting(url);
             byte[] rawBytes = config.getFetcher().fetch(url);
             Map<String, PublicKey> newKeys = config.getKeySetParser().parse(rawBytes);
 
+            // the time the fetch completed, so that requests that waited for it are rate limited
+            long now = System.currentTimeMillis();
             // ORDERING: Always prioritize an up-to-date map
             cacheEntry.keys = Collections.unmodifiableMap(newKeys);
-            cacheEntry.lastFetchTimeMs = now;
+            cacheEntry.fetchTimeMs = now;
+            cacheEntry.lastAttemptMs = now;
             log.jwksFetchSucceeded(url, newKeys.keySet());
         } catch (JwksException | IOException e) {
             log.jwksFetchFailed(url, e);
-            if (!config.isPreserveStaleOnFailure()) {
-                cacheEntry.keys = Collections.emptyMap();
+            long now = System.currentTimeMillis();
+            if (config.isPreserveStaleOnFailure() && cacheEntry.fetchTimeMs != 0) {
+                // the cached keys stay in use, as if they had just been fetched
+                cacheEntry.fetchTimeMs = now;
             }
-            cacheEntry.lastFetchTimeMs = now;
+            // otherwise the cached keys stay in use only until they expire
+            cacheEntry.lastAttemptMs = now;
         }
     }
 
@@ -227,6 +233,9 @@ public class JwksCache {
     // ORDERING: Always prioritize an up-to-date map
     private static class CacheEntry {
         volatile Map<String, PublicKey> keys = Collections.emptyMap();
-        volatile long lastFetchTimeMs = 0;
+        /** When the cached keys were fetched, {@code 0} if never; drives the TTL. */
+        volatile long fetchTimeMs = 0;
+        /** When the last fetch attempt (successful or not) completed, {@code 0} if never; drives rate limiting. */
+        volatile long lastAttemptMs = 0;
     }
 }

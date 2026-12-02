@@ -434,6 +434,120 @@ public class JwksCacheTest {
         assertEquals(1, fetchCount.get());
     }
 
+    @Test
+    public void testUnusableEntriesAreSkippedAndOtherKeysKept() throws Exception {
+        String unsupportedCurve = ecJwkJson("kid-curve", ecKeyPair, "sig").replace("P-256", "secp256k1");
+        byte[] response = jwksBytes(rsaJwkJsonMissingModulus("kid-bad", rsaKeyPair2, "sig"), unsupportedCurve,
+                rsaJwkJson("kid-1", rsaKeyPair1, "sig"), ecJwkJson("kid-ec", ecKeyPair, "sig"));
+        JwksCache cache = new JwksCache(sigConfig(url -> response, 5000, 200));
+
+        assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+        assertEquals(ecKeyPair.getPublic(), cache.getPublicKey("kid-ec", url1));
+        assertNull(cache.getPublicKey("kid-bad", url1));
+        assertNull(cache.getPublicKey("kid-curve", url1));
+    }
+
+    @Test
+    public void testUnknownJwkSetMembersAreIgnored() throws Exception {
+        byte[] response = ("{\"keys\":[" + rsaJwkJson("kid-1", rsaKeyPair1, "sig") + "],\"unknown\":{\"member\":true}}")
+                .getBytes(StandardCharsets.UTF_8);
+        JwksCache cache = new JwksCache(sigConfig(url -> response, 5000, 200));
+
+        assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+    }
+
+    @Test
+    public void testDocumentWithoutKeysArrayIsAFetchFailure() throws Exception {
+        AtomicReference<byte[]> response = new AtomicReference<>(jwksBytes(rsaJwkJson("kid-1", rsaKeyPair1, "sig")));
+        JwksCache cache = new JwksCache(sigConfig(url -> response.get(), 0, 0));
+
+        assertNotNull(cache.getPublicKey("kid-1", url1));
+        for (String document : new String[] { "{}", "{\"keys\":{}}", "[]", "null" }) {
+            response.set(document.getBytes(StandardCharsets.UTF_8));
+            // the previous keys are kept
+            assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+        }
+    }
+
+    @Test
+    public void testWithoutPreserveStaleFailedRefreshKeepsKeysUntilTheyExpire() throws Exception {
+        AtomicInteger fetchCount = new AtomicInteger();
+        AtomicBoolean shouldFail = new AtomicBoolean(false);
+        byte[] response = jwksBytes(rsaJwkJson("kid-1", rsaKeyPair1, "sig"));
+        JwksFetcher fetcher = url -> {
+            fetchCount.incrementAndGet();
+            if (shouldFail.get()) {
+                throw new JwksException("simulated failure");
+            }
+            return response;
+        };
+        JwksCache cache = new JwksCache(JwksConfig.builder().fetcher(fetcher).keyFilter(FOR_SIGNATURE_VALIDATION)
+                .cacheTtlMs(300).minTimeBetweenRequestsMs(0).preserveStaleOnFailure(false).build());
+
+        assertNotNull(cache.getPublicKey("kid-1", url1));
+        shouldFail.set(true);
+        // an unknown kid triggers a refresh that fails: the cached keys are not discarded
+        assertNull(cache.getPublicKey("kid-2", url1));
+        assertEquals(2, fetchCount.get());
+        assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+
+        Thread.sleep(400);
+        // once expired, the keys are not used while the refresh fails
+        assertNull(cache.getPublicKey("kid-1", url1));
+        assertEquals(3, fetchCount.get());
+    }
+
+    @Test
+    public void testNegativeTtlRefetchesEachTimeAndUsesFetchedKeys() throws Exception {
+        AtomicInteger fetchCount = new AtomicInteger();
+        byte[] response = jwksBytes(rsaJwkJson("kid-1", rsaKeyPair1, "sig"));
+        JwksFetcher fetcher = url -> {
+            fetchCount.incrementAndGet();
+            return response;
+        };
+        JwksCache cache = new JwksCache(sigConfig(fetcher, -1, 0));
+
+        assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+        assertEquals(rsaKeyPair1.getPublic(), cache.getPublicKey("kid-1", url1));
+        assertEquals(2, fetchCount.get());
+    }
+
+    @Test
+    public void testRequestsWaitingForSlowFetchDoNotFetchAgain() throws Exception {
+        AtomicInteger fetchCount = new AtomicInteger();
+        byte[] response = jwksBytes(rsaJwkJson("kid-1", rsaKeyPair1, "sig"));
+        JwksFetcher slowFetcher = url -> {
+            fetchCount.incrementAndGet();
+            try {
+                Thread.sleep(300); // slower than the minimum time between requests
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return response;
+        };
+        JwksCache cache = new JwksCache(sigConfig(slowFetcher, 60000, 100));
+
+        CountDownLatch start = new CountDownLatch(1);
+        Thread[] threads = new Thread[5];
+        for (int i = 0; i < threads.length; i++) {
+            threads[i] = new Thread(() -> {
+                try {
+                    start.await();
+                    cache.getPublicKey("unknown", url1);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            threads[i].start();
+        }
+        start.countDown();
+        for (Thread thread : threads) {
+            thread.join(10000);
+        }
+        // the requests that waited for the first fetch do not start their own fetch
+        assertEquals(1, fetchCount.get());
+    }
+
     // ------------------------------------------------------------------ //
     //  reset()                                                            //
     // ------------------------------------------------------------------ //

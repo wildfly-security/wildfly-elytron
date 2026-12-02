@@ -282,6 +282,22 @@ public class JWKPublicKeyLocatorTest {
     //  Test infrastructure                                                //
     // ------------------------------------------------------------------ //
 
+    @Test
+    public void testJwksUrlDerivedPerRequestSharesOneCacheEntry() throws Exception {
+        server.enqueue(jwksResponse(rsaJwkJson("kid-1", rsaKeyPair1, "sig")));
+        server.enqueue(jwksResponse(rsaJwkJson("kid-1", rsaKeyPair1, "sig")));
+
+        // a relative auth-server-url gives a different JWKS URL for each host name
+        OidcClientConfiguration config = createConfig(3600, 0);
+        OidcClientConfiguration otherHost = createConfig(3600, 0);
+        otherHost.jwksUrl = server.url("/other-host/jwks").toString();
+
+        assertNotNull(locator.getPublicKey("kid-1", config));
+        assertNotNull(locator.getPublicKey("kid-1", otherHost));
+        // one key set per locator
+        assertEquals(1, server.getRequestCount());
+    }
+
     private OidcClientConfiguration createConfig(int cacheTtlSeconds, int minTimeBetweenRequestsSeconds) {
         OidcClientConfiguration config = new OidcClientConfiguration();
         config.jwksUrl = server.url("/jwks").toString();

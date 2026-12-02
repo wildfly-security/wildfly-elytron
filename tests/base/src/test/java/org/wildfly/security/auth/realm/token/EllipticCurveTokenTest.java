@@ -1,8 +1,10 @@
 package org.wildfly.security.auth.realm.token;
 
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
 import java.util.Base64;
@@ -256,5 +258,39 @@ public class EllipticCurveTokenTest {
             .build();
         assertEquals(SupportLevel.UNSUPPORTED,
             oauth2BackedRealm.getEvidenceVerifySupport(EllipticCurveTokenEvidence.class, null));
+    }
+
+    @Test
+    public void testPaddedSignatureIsRejected() throws Exception {
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("EC");
+        keyPairGenerator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keyPair = keyPairGenerator.generateKeyPair();
+        TokenSecurityRealm securityRealm = TokenSecurityRealm.builder()
+                .principalClaimName("sub")
+                .validator(JwtValidator.builder().publicKey(keyPair.getPublic()).build())
+                .build();
+
+        String es256 = signedJwt("ES256", "SHA256withECDSAinP1363Format", keyPair);
+        assertTrue(securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(es256)).exists());
+
+        // the same signature with zero padding in front of R and S is longer than the P-256 signature size
+        String[] parts = es256.split("[.]");
+        byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
+        byte[] padded = new byte[signature.length + 2];
+        System.arraycopy(signature, 0, padded, 1, 32);
+        System.arraycopy(signature, 32, padded, 34, 32);
+        String paddedJwt = parts[0] + "." + parts[1] + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(padded);
+        assertFalse(securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(paddedJwt)).exists());
+    }
+
+    private static String signedJwt(String alg, String jcaAlgorithm, KeyPair keyPair) throws Exception {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        long now = System.currentTimeMillis() / 1000;
+        String signingInput = encoder.encodeToString(("{\"alg\":\"" + alg + "\"}").getBytes(StandardCharsets.UTF_8)) + "."
+                + encoder.encodeToString(("{\"sub\":\"elytron@jboss.org\",\"exp\":" + (now + 60) + "}").getBytes(StandardCharsets.UTF_8));
+        Signature signer = Signature.getInstance(jcaAlgorithm);
+        signer.initSign(keyPair.getPrivate());
+        signer.update(signingInput.getBytes(StandardCharsets.UTF_8));
+        return signingInput + "." + encoder.encodeToString(signer.sign());
     }
 }

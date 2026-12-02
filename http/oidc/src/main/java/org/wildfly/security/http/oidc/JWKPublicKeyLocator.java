@@ -69,6 +69,7 @@ class JWKPublicKeyLocator implements PublicKeyLocator {
                             .cacheTtlMs(config.getPublicKeyCacheTtl() * 1000L)
                             .minTimeBetweenRequestsMs(config.getMinTimeBetweenJwksRequests() * 1000L)
                             .preserveStaleOnFailure(true)
+                            .sharedAcrossUrls(true)
                             .build());
                     jwksCache = cache;
                 }

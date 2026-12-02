@@ -22,6 +22,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.wildfly.security.realm.token.test.util.JwkTestUtil.createRsaJwk;
+import static org.wildfly.security.realm.token.test.util.JwkTestUtil.jwksToJson;
 import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createClaims;
 import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createJwt;
 import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createRsaJwk;
@@ -29,20 +31,25 @@ import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createToken
 import static org.wildfly.security.realm.token.test.util.JwtTestUtil.jwksToJson;
 
 import jakarta.json.Json;
+import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.security.PublicKey;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -78,14 +85,18 @@ import org.wildfly.security.auth.server.RealmUnavailableException;
 import org.wildfly.security.auth.server.SecurityRealm;
 import org.wildfly.security.authz.Attributes;
 import org.wildfly.security.evidence.BearerTokenEvidence;
+import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.Evidence;
 import org.wildfly.security.pem.Pem;
 import org.wildfly.security.realm.token.test.util.RsaJwk;
 import org.wildfly.security.ssl.SSLContextBuilder;
 import org.wildfly.security.x500.cert.SelfSignedX509CertificateAndSigningKey;
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.PlainHeader;
 import com.nimbusds.jose.PlainObject;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.Curve;
 
 /**
  * @author <a href="mailto:psilva@redhat.com">Pedro Igor</a>
@@ -1639,6 +1650,182 @@ public class JwtSecurityRealmTest {
         }
 
         server.setDispatcher(createTokenDispatcher(jwksResponse));
+    }
+
+    // ------------------------------------------------------------------ //
+    //  jku cache                                                         //
+    // ------------------------------------------------------------------ //
+
+    @Test
+    public void testRsaAndEcKeysSharingKidInJwks() throws Exception {
+        KeyPair ecKeyPair = p256KeyPair();
+        JsonObject rsaEntry = jwksToJson(jwk1).getJsonArray("keys").getJsonObject(0);
+        ControlledDispatcher dispatcher = new ControlledDispatcher(keys(rsaEntry, ecJwk("1", ecKeyPair)));
+        server.setDispatcher(dispatcher);
+        try {
+            String jku = "https://localhost:" + serverPort + "/rsa-and-ec-same-kid";
+            TokenSecurityRealm securityRealm = jkuRealm(jku, 60000L, 0);
+
+            // bearer tokens keep using the RSA key although an EC key with the same kid follows it
+            assertIdentityExist(securityRealm, jkuEvidence(keyPair1, "1", jku));
+            // elliptic curve token evidence uses the EC key with that kid
+            assertIdentityExist(securityRealm, new EllipticCurveTokenEvidence(createJwt(
+                    new ECDSASigner(ecKeyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 60, -1, "1", new URI(jku))));
+        } finally {
+            server.setDispatcher(createTokenDispatcher(jwksResponse));
+        }
+    }
+
+    @Test
+    public void testRetryOnVerificationFailureOnlyForSignatureFailures() throws Exception {
+        ControlledDispatcher dispatcher = new ControlledDispatcher(jwksToJson(jwk1).toString());
+        server.setDispatcher(dispatcher);
+        try {
+            String jku = "https://localhost:" + serverPort + "/retry-claims";
+            TokenSecurityRealm securityRealm = TokenSecurityRealm.builder()
+                    .principalClaimName("sub")
+                    .validator(JwtValidator.builder()
+                            .issuer("elytron-oauth2-realm")
+                            .audience("my-app-valid")
+                            .setAllowedJkuValues(jku)
+                            .setJkuTimeout(60000L)
+                            .setJkuMinTimeBetweenRequests(0)
+                            .setRetryOnVerificationFailure(true)
+                            .useSslContext(getSSLContext())
+                            .useSslHostnameVerifier((a, b) -> true).build())
+                    .build();
+
+            assertIdentityExist(securityRealm, jkuEvidence(keyPair1, "1", jku));
+            // correctly signed but expired: rejected for its claims, so no forced key refresh
+            BearerTokenEvidence expired = new BearerTokenEvidence(createJwt(keyPair1, -60, -1, "1", new URI(jku)));
+            for (int i = 0; i < 3; i++) {
+                assertIdentityNotExist(securityRealm, expired);
+            }
+            assertEquals(1, dispatcher.requests.get());
+        } finally {
+            server.setDispatcher(createTokenDispatcher(jwksResponse));
+        }
+    }
+
+    @Test
+    public void testRetryOnVerificationFailureRecoversEcKeyRotationOfPublicKeyUrl() throws Exception {
+        KeyPair ecKeyPair = p256KeyPair();
+        ControlledDispatcher dispatcher = new ControlledDispatcher(pemPublicKey(keyPair1.getPublic()));
+        server.setDispatcher(dispatcher);
+        try {
+            TokenSecurityRealm securityRealm = TokenSecurityRealm.builder()
+                    .principalClaimName("sub")
+                    .validator(JwtValidator.builder()
+                            .issuer("elytron-oauth2-realm")
+                            .audience("my-app-valid")
+                            .setPublicKeyUrl("https://localhost:" + serverPort + "/pem-rotation")
+                            .setJkuTimeout(600000L)
+                            .setJkuMinTimeBetweenRequests(0)
+                            .setRetryOnVerificationFailure(true)
+                            .useSslContext(getSSLContext())
+                            .useSslHostnameVerifier((a, b) -> true).build())
+                    .build();
+            assertIdentityExist(securityRealm, new BearerTokenEvidence(createJwt(keyPair1, 60, -1)));
+
+            // the endpoint now serves an EC key: the cached RSA key cannot verify ES256, the forced refresh recovers
+            dispatcher.body = pemPublicKey(ecKeyPair.getPublic());
+            assertIdentityExist(securityRealm, new EllipticCurveTokenEvidence(createJwt(
+                    new ECDSASigner(ecKeyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 60, -1, null, null)));
+            assertEquals(2, dispatcher.requests.get());
+        } finally {
+            server.setDispatcher(createTokenDispatcher(jwksResponse));
+        }
+    }
+
+    @Test
+    public void testEmptyKidIsResolvedLikeAnyOtherKid() throws Exception {
+        Map<String, PublicKey> namedKeys = new LinkedHashMap<>();
+        namedKeys.put("", keyPair1.getPublic());
+        TokenSecurityRealm namedKeysRealm = TokenSecurityRealm.builder()
+                .principalClaimName("sub")
+                .validator(JwtValidator.builder()
+                        .issuer("elytron-oauth2-realm")
+                        .audience("my-app-valid")
+                        .publicKeys(namedKeys)
+                        .build())
+                .build();
+        assertIdentityExist(namedKeysRealm, new BearerTokenEvidence(createJwt(keyPair1, 60, -1, "", null)));
+
+        JsonObject emptyKidEntry = Json.createObjectBuilder(jwksToJson(jwk1).getJsonArray("keys").getJsonObject(0))
+                .add("kid", "").build();
+        server.setDispatcher(createTokenDispatcher(keys(emptyKidEntry)));
+        try {
+            String jku = "https://localhost:" + serverPort + "/empty-kid";
+            assertIdentityExist(jkuRealm(jku, 60000L, 0), jkuEvidence(keyPair1, "", jku));
+        } finally {
+            server.setDispatcher(createTokenDispatcher(jwksResponse));
+        }
+    }
+
+    private static KeyPair p256KeyPair() throws GeneralSecurityException {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        return generator.generateKeyPair();
+    }
+
+    private static JsonObject ecJwk(String kid, KeyPair keyPair) {
+        ECPublicKey publicKey = (ECPublicKey) keyPair.getPublic();
+        return Json.createObjectBuilder().add("kty", "EC").add("kid", kid).add("use", "sig").add("crv", "P-256")
+                .add("x", base64UrlCoordinate(publicKey.getW().getAffineX()))
+                .add("y", base64UrlCoordinate(publicKey.getW().getAffineY()))
+                .build();
+    }
+
+    private static String base64UrlCoordinate(BigInteger coordinate) {
+        byte[] bytes = coordinate.toByteArray();
+        byte[] fixed = new byte[32];
+        int length = Math.min(bytes.length, 32);
+        System.arraycopy(bytes, bytes.length - length, fixed, 32 - length, length);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(fixed);
+    }
+
+    private static String keys(JsonObject... entries) {
+        JsonArrayBuilder array = Json.createArrayBuilder();
+        for (JsonObject entry : entries) {
+            array.add(entry);
+        }
+        return Json.createObjectBuilder().add("keys", array).build().toString();
+    }
+
+    private TokenSecurityRealm jkuRealm(String jku, long ttl, int minTimeBetweenRequests) throws Exception {
+        return TokenSecurityRealm.builder()
+                .principalClaimName("sub")
+                .validator(JwtValidator.builder()
+                        .issuer("elytron-oauth2-realm")
+                        .audience("my-app-valid")
+                        .setAllowedJkuValues(jku)
+                        .setJkuTimeout(ttl)
+                        .setJkuMinTimeBetweenRequests(minTimeBetweenRequests)
+                        .useSslContext(getSSLContext())
+                        .useSslHostnameVerifier((a, b) -> true).build())
+                .build();
+    }
+
+    private static BearerTokenEvidence jkuEvidence(KeyPair keyPair, String kid, String jku) throws Exception {
+        return new BearerTokenEvidence(createJwt(keyPair, 60, -1, kid, new URI(jku)));
+    }
+
+    /** Records the log records published to the logger it is added to (and its children). */
+    /** Serves a configurable status and body and counts the requests it receives. */
+    private static final class ControlledDispatcher extends Dispatcher {
+        final AtomicInteger requests = new AtomicInteger();
+        volatile int status = 200;
+        volatile String body;
+
+        ControlledDispatcher(String body) {
+            this.body = body;
+        }
+
+        @Override
+        public MockResponse dispatch(RecordedRequest recordedRequest) {
+            requests.incrementAndGet();
+            return new MockResponse().setResponseCode(status).setBody(body);
+        }
     }
 
     private static String pemPublicKey(PublicKey publicKey) {

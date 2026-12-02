@@ -6,12 +6,16 @@
 package org.wildfly.security.jose.jwks;
 
 import static org.wildfly.common.Assert.checkNotNullParam;
+import static org.wildfly.security.jose.jwks.ElytronMessages.log;
 
+import java.security.PublicKey;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import org.wildfly.security.jose.jwk.JWK;
+import org.wildfly.security.jose.jwk.JWKParser;
 import org.wildfly.security.jose.jwk.JsonWebKeySet;
-import org.wildfly.security.jose.jwk.JsonWebKeySetUtil;
 import org.wildfly.security.jose.util.JsonSerialization;
 
 /**
@@ -29,6 +33,7 @@ public final class JwksConfig {
     private final long cacheTtlMs;
     private final long minTimeBetweenRequestsMs;
     private final boolean preserveStaleOnFailure;
+    private final boolean sharedAcrossUrls;
 
     private JwksConfig(Builder builder) {
         this.fetcher = builder.fetcher;
@@ -37,16 +42,35 @@ public final class JwksConfig {
         this.cacheTtlMs = builder.cacheTtlMs;
         this.minTimeBetweenRequestsMs = builder.minTimeBetweenRequestsMs;
         this.preserveStaleOnFailure = builder.preserveStaleOnFailure;
+        this.sharedAcrossUrls = builder.sharedAcrossUrls;
     }
 
+    /**
+     * Parses a JWK Set document. A key that cannot be used (missing or invalid key material, unsupported curve) is
+     * skipped so the other keys remain usable, and members other than {@code keys} are ignored (RFC 7517).
+     */
     private static JwksKeySetParser defaultKeySetParser(Predicate<JWK> keyFilter) {
         return rawBytes -> {
+            JsonWebKeySet jwks;
             try {
-                JsonWebKeySet jwks = JsonSerialization.readValue(rawBytes, JsonWebKeySet.class);
-                return JsonWebKeySetUtil.getKeys(jwks, keyFilter);
+                jwks = JsonSerialization.readValue(rawBytes, JsonWebKeySet.class);
             } catch (RuntimeException e) {
                 throw new JwksException("Malformed JWKS content", e);
             }
+            if (jwks == null || jwks.getKeys() == null) {
+                throw new JwksException("Malformed JWKS content: no \"keys\" array");
+            }
+            Map<String, PublicKey> result = new HashMap<>();
+            for (JWK jwk : jwks.getKeys()) {
+                try {
+                    if (keyFilter.test(jwk)) {
+                        result.put(jwk.getKeyId(), JWKParser.toPublicKey(jwk));
+                    }
+                } catch (RuntimeException e) {
+                    log.jwkIgnored(jwk == null ? null : jwk.getKeyId(), e);
+                }
+            }
+            return result;
         };
     }
 
@@ -74,6 +98,10 @@ public final class JwksConfig {
         return preserveStaleOnFailure;
     }
 
+    public boolean isSharedAcrossUrls() {
+        return sharedAcrossUrls;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -85,6 +113,7 @@ public final class JwksConfig {
         private long cacheTtlMs = 120_000;
         private long minTimeBetweenRequestsMs = 10_000;
         private boolean preserveStaleOnFailure = true;
+        private boolean sharedAcrossUrls;
 
         private Builder() {
         }
@@ -121,8 +150,30 @@ public final class JwksConfig {
             return this;
         }
 
+        /**
+         * What a failed fetch does with the keys already cached, which are kept in both cases. When {@code true}
+         * (the default), they stay in use as if they had just been fetched. When {@code false}, they stay in use only
+         * until they expire.
+         *
+         * @param preserveStaleOnFailure whether a failed fetch extends the use of the cached keys
+         * @return this instance
+         */
         public Builder preserveStaleOnFailure(boolean preserveStaleOnFailure) {
             this.preserveStaleOnFailure = preserveStaleOnFailure;
+            return this;
+        }
+
+        /**
+         * When {@code true}, all URLs share a single cache entry: keys fetched from any URL replace the cached keys,
+         * so at most one entry is kept. Used when the JWKS URL is derived from each request (for example an OIDC
+         * relative auth server URL), so that the cache does not grow with every host name. Defaults to {@code false}
+         * (one entry per URL).
+         *
+         * @param sharedAcrossUrls whether all URLs share one cache entry
+         * @return this instance
+         */
+        public Builder sharedAcrossUrls(boolean sharedAcrossUrls) {
+            this.sharedAcrossUrls = sharedAcrossUrls;
             return this;
         }
 

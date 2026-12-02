@@ -43,6 +43,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.SignatureException;
+import java.security.interfaces.ECPublicKey;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Iterator;
@@ -58,7 +59,6 @@ import org.wildfly.security.auth.server.RealmUnavailableException;
 import org.wildfly.security.authz.Attributes;
 import org.wildfly.security.evidence.BearerTokenEvidence;
 import org.wildfly.security.evidence.CommonTokenEvidence;
-import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.Evidence;
 import org.wildfly.security.pem.Pem;
 import org.wildfly.security.pem.PemEntry;
@@ -91,10 +91,11 @@ public class JwtValidator implements TokenValidator {
     JwtValidator(Builder configuration) {
         this.issuers = checkNotNullParam("issuers", configuration.issuers);
         this.audiences = checkNotNullParam("audience", configuration.audience);
+        Set<String> allowedJkuValues = checkNotNullParam("allowedJkuValues", configuration.allowedJkuValues);
         this.retryOnVerificationFailure = configuration.retryOnVerificationFailure;
         this.keyManager = new TokenKeyManager(configuration.sslContext, configuration.hostnameVerifier,
                 configuration.updateTimeout, configuration.connectionTimeout, configuration.readTimeout,
-                configuration.minTimeBetweenRequests, configuration.allowedJkuValues, configuration.namedKeys,
+                configuration.minTimeBetweenRequests, allowedJkuValues, configuration.namedKeys,
                 configuration.publicKey, configuration.jkuFallbackUrl, configuration.publicKeyUrl);
 
         if (!keyManager.hasAnyKeySource()) {
@@ -106,6 +107,9 @@ public class JwtValidator implements TokenValidator {
         }
         if (audiences.isEmpty()) {
             log.tokenRealmJwtWarnNoAudienceIgnoringAudienceCheck();
+        }
+        if (allowedJkuValues.isEmpty()) {
+            log.allowedJkuValuesNotConfigured();
         }
     }
 
@@ -136,32 +140,24 @@ public class JwtValidator implements TokenValidator {
 
         JsonObject claims = extractClaims(parts[1]);
 
-        if (verifySignature(parts, tokenEvidence, false)
+        boolean validSignature = verifySignature(parts, tokenEvidence, false);
+
+        // After a failed signature verification, optionally attempt one forced-refresh retry against whichever
+        // URL-backed key source was in play (subject to that source's own rate limiter, so this cannot
+        // be used to flood the key endpoint). Tokens rejected for their claims never trigger a refresh.
+        if (!validSignature && retryOnVerificationFailure) {
+            log.retryingVerificationWithForcedKeyRefresh();
+            validSignature = verifySignature(parts, tokenEvidence, true);
+        }
+
+        if (validSignature
                 && hasValidIssuer(claims)
                 && hasValidAudience(claims)
                 && verifyTimeConstraints(claims)) {
             return toAttributes(claims);
         }
 
-        // After a failed verification, optionally attempt one forced-refresh retry against whichever
-        // URL-backed key source was in play (subject to that source's own rate limiter, so this cannot
-        // be used to flood the key endpoint).
-        if (retryOnVerificationFailure) {
-            log.retryingVerificationWithForcedKeyRefresh();
-            if (verifySignature(parts, tokenEvidence, true)
-                    && hasValidIssuer(claims)
-                    && hasValidAudience(claims)
-                    && verifyTimeConstraints(claims)) {
-                return toAttributes(claims);
-            }
-        }
-
         return null;
-    }
-
-    @Override
-    public boolean supportsEvidence(Class<? extends Evidence> evidenceType) {
-        return BearerTokenEvidence.class.equals(evidenceType) || EllipticCurveTokenEvidence.class.equals(evidenceType);
     }
 
     private boolean verifyTimeConstraints(JsonObject claims) {
@@ -258,9 +254,13 @@ public class JwtValidator implements TokenValidator {
             headerAlg = resolveAlgorithm(headers, evidence);
 
             // Retrieve the user's publicKey
-            PublicKey publicKey = resolvePublicKey(headers, forceKeyRefresh);
+            PublicKey publicKey = resolvePublicKey(headers, evidence, forceKeyRefresh);
             if (publicKey == null) {
                 log.debug("Public key could not be resolved.");
+                return false;
+            }
+            if (publicKey instanceof ECPublicKey && !isCanonicalSignature((ECPublicKey) publicKey, jwsSignatureBytes)) {
+                log.debug("ECDSA signature length does not match the curve of the key.");
                 return false;
             }
 
@@ -279,10 +279,24 @@ public class JwtValidator implements TokenValidator {
         } catch (NoSuchAlgorithmException ee) {
             throw log.unknownSignatureAlgorithm(headerAlg);
         } catch (InvalidKeyException eee) {
+            if (retryOnVerificationFailure && !forceKeyRefresh) {
+                // after a key rotation the cached key may be of another type: let the forced-refresh retry run
+                log.debugf("Public key cannot verify this signature, retrying with a refreshed key. [%s]", eee.getMessage());
+                return false;
+            }
             throw log.invalidPublicKeyUsedInValidation(eee.getMessage());
         } catch (SignatureException eeee) {
             throw log.unableToValidateSignature(eeee.getMessage());
         }
+    }
+
+    /**
+     * The JWS signature is exactly the fixed-length R and S values of the key's curve,
+     * concatenated; any other length would let one signature be re-encoded into other accepted tokens.
+     */
+    private static boolean isCanonicalSignature(ECPublicKey publicKey, byte[] p1363Signature) {
+        int fieldSize = publicKey.getParams().getCurve().getField().getFieldSize();
+        return p1363Signature.length == 2 * ((fieldSize + 7) / 8);
     }
 
     /**
@@ -414,7 +428,7 @@ public class JwtValidator implements TokenValidator {
         String headerAlg = resolveAlgorithm(headers, evidence);
         Signature signature = Signature.getInstance(headerAlg);
         try {
-            PublicKey publicKey = resolvePublicKey(headers, forceKeyRefresh);
+            PublicKey publicKey = resolvePublicKey(headers, evidence, forceKeyRefresh);
             if (publicKey == null) {
                 log.debug("Public key could not be resolved.");
                 return null;
@@ -448,10 +462,11 @@ public class JwtValidator implements TokenValidator {
         return sigAlgorithm;
     }
 
-    private PublicKey resolvePublicKey(JsonObject headers, boolean forceKeyRefresh) {
+    private PublicKey resolvePublicKey(JsonObject headers, CommonTokenEvidence evidence, boolean forceKeyRefresh) {
         JsonString kid = headers.getJsonString("kid");
         JsonString jku = headers.getJsonString("jku");
-        return keyManager.resolve(kid != null ? kid.getString() : null, jku != null ? jku.getString() : null, forceKeyRefresh);
+        return keyManager.resolve(kid != null ? kid.getString() : null, jku != null ? jku.getString() : null, forceKeyRefresh,
+                !(evidence instanceof BearerTokenEvidence));
     }
 
     private static long currentTimeInSeconds() {
