@@ -44,6 +44,7 @@ import org.wildfly.security.evidence.BearerTokenEvidence;
 import org.wildfly.security.http.HttpAuthenticationException;
 import org.wildfly.security.http.HttpConstants;
 import org.wildfly.security.http.HttpServerAuthenticationMechanism;
+import org.wildfly.security.http.HttpServerCookie;
 import org.wildfly.security.http.HttpServerRequest;
 import org.wildfly.security.http.HttpServerResponse;
 import org.wildfly.security.mechanism._private.MechanismUtil;
@@ -65,12 +66,33 @@ import org.wildfly.security.mechanism.AuthenticationMechanismException;
  */
 final class BearerTokenAuthenticationMechanism implements HttpServerAuthenticationMechanism {
 
-    private static final Pattern BEARER_TOKEN_PATTERN = Pattern.compile("^Bearer *([^ ]+) *$", Pattern.CASE_INSENSITIVE);
+    // Matches the RFC-6750 Section 2.1 b64token grammar:
+    //   b64token = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"=" *1"#"
+    //
+    // [A-Za-z0-9\-._~+/]+  one or more base token characters
+    // ={0,2}                zero, one, or two trailing '=' Base64 padding (not in the base class so '=' cannot appear mid-token)
+    // #?                    optional trailing '#'
+    private static final String B64TOKEN_PATTERN = "[A-Za-z0-9\\-._~+/]+={0,2}#?";
+    private static final Pattern TOKEN_PATTERN = Pattern.compile("^" + B64TOKEN_PATTERN + "$");
+    private static final Pattern BEARER_TOKEN_PATTERN = Pattern.compile("^Bearer *(" + B64TOKEN_PATTERN + ") *$", Pattern.CASE_INSENSITIVE);
+
+    static String extractBearerToken(String authorizationHeader) {
+        Matcher matcher = BEARER_TOKEN_PATTERN.matcher(authorizationHeader);
+        return matcher.matches() ? matcher.group(1) : null;
+    }
+
+    static boolean isValidBearerToken(String token) {
+        return TOKEN_PATTERN.matcher(token).matches();
+    }
 
     private final CallbackHandler callbackHandler;
+    private final boolean enableCookieFallback;
+    private final String tokenCookie;
 
-    BearerTokenAuthenticationMechanism(CallbackHandler callbackHandler) {
+    BearerTokenAuthenticationMechanism(CallbackHandler callbackHandler, boolean enableCookieFallback, String tokenCookie) {
         this.callbackHandler = callbackHandler;
+        this.enableCookieFallback = enableCookieFallback;
+        this.tokenCookie = tokenCookie;
     }
 
     @Override
@@ -80,38 +102,60 @@ final class BearerTokenAuthenticationMechanism implements HttpServerAuthenticati
 
     @Override
     public void evaluateRequest(HttpServerRequest request) throws HttpAuthenticationException {
+        String bearerToken = null;
+
         List<String> authorizationValues = request.getRequestHeaderValues(HttpConstants.AUTHORIZATION);
-
         if (authorizationValues != null) {
-            Matcher matcher;
             for (String current : authorizationValues) {
-                if ((matcher = BEARER_TOKEN_PATTERN.matcher(current)).matches()) {
-                    BearerTokenEvidence tokenEvidence = new BearerTokenEvidence(matcher.group(1));
-                    EvidenceVerifyCallback verifyCallback = new EvidenceVerifyCallback(tokenEvidence);
-
-                    handleCallback(verifyCallback);
-
-                    if (verifyCallback.isVerified()) {
-                        AuthorizeCallback authorizeCallback = new AuthorizeCallback(null, null);
-
-                        handleCallback(authorizeCallback);
-
-                        if (authorizeCallback.isAuthorized()) {
-                            httpBearer.debugf("Token authentication successful.");
-                            handleCallback(new IdentityCredentialCallback(new BearerTokenCredential(tokenEvidence.getToken()), true));
-                            handleCallback(AuthenticationCompleteCallback.SUCCEEDED);
-                            request.authenticationComplete();
-                        } else {
-                            httpBearer.debugf("Token authorization failed.");
-                            request.authenticationFailed("Authorization failed.", response -> response.setStatusCode(FORBIDDEN));
-                        }
-                    } else {
-                        httpBearer.debugf("Token authentication failed.");
-                        request.authenticationFailed(httpBearer.authenticationFailed(), this::unauthorizedResponse);
-                    }
-                    return;
+                bearerToken = extractBearerToken(current);
+                if (bearerToken != null) {
+                    httpBearer.tracef("Bearer token resolved from Authorization header.");
+                    break;
                 }
             }
+        }
+
+        if (bearerToken == null && enableCookieFallback) {
+            List<HttpServerCookie> cookies = request.getCookies();
+            if (cookies != null) {
+                for (HttpServerCookie cookie : cookies) {
+                    if (tokenCookie.equals(cookie.getName())) {
+                        String cookieValue = cookie.getValue();
+                        if (cookieValue != null && isValidBearerToken(cookieValue)) {
+                            bearerToken = cookieValue;
+                            httpBearer.tracef("Bearer token resolved from cookie [%s].", tokenCookie);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (bearerToken != null) {
+            BearerTokenEvidence tokenEvidence = new BearerTokenEvidence(bearerToken);
+            EvidenceVerifyCallback verifyCallback = new EvidenceVerifyCallback(tokenEvidence);
+
+            handleCallback(verifyCallback);
+
+            if (verifyCallback.isVerified()) {
+                AuthorizeCallback authorizeCallback = new AuthorizeCallback(null, null);
+
+                handleCallback(authorizeCallback);
+
+                if (authorizeCallback.isAuthorized()) {
+                    httpBearer.debugf("Token authentication successful.");
+                    handleCallback(new IdentityCredentialCallback(new BearerTokenCredential(tokenEvidence.getToken()), true));
+                    handleCallback(AuthenticationCompleteCallback.SUCCEEDED);
+                    request.authenticationComplete();
+                } else {
+                    httpBearer.debugf("Token authorization failed.");
+                    request.authenticationFailed("Authorization failed.", response -> response.setStatusCode(FORBIDDEN));
+                }
+            } else {
+                httpBearer.debugf("Token authentication failed.");
+                request.authenticationFailed(httpBearer.authenticationFailed(), this::unauthorizedResponse);
+            }
+            return;
         }
 
         request.noAuthenticationInProgress(this::unauthorizedResponse);
