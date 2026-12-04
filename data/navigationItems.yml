@@ -1,0 +1,18 @@
+- name: Open Source Day
+  link: /OSD/
+- name: Hacktoberfest
+  link: /hacktoberfest/
+- name: Home
+  link: /
+- name: Guides
+  link: /guides/
+- name: Docs
+  link: /docs/
+- name: Community
+  link: /community/
+- name: Blog
+  link: /blog/
+- name: GitHub
+  link: https://github.com/wildfly-security/wildfly-elytron
+- name: CVE Reporting
+  link: /security/
