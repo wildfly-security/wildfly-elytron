@@ -17,16 +17,12 @@
  */
 package org.wildfly.security.evidence;
 
-import org.wildfly.common.Assert;
-
 /**
  * A piece of evidence that is comprised of a bearer security token.
  *
  * @author <a href="mailto:psilva@redhat.com">Pedro Igor</a>
  */
-public final class BearerTokenEvidence implements Evidence {
-
-    private final String token;
+public final class BearerTokenEvidence extends CommonTokenEvidence {
 
     /**
      * Construct a new instance.
@@ -34,15 +30,43 @@ public final class BearerTokenEvidence implements Evidence {
      * @param token the bearer security token (must not be {@code null})
      */
     public BearerTokenEvidence(String token) {
-        this.token = Assert.checkNotNullParam("token", token);
+        super(token);
     }
 
     /**
-     * Get the bearer security token.
+     * Returns the JCA digital signature algorithm for the token's JOSE {@code alg} header value.
      *
-     * @return the bearer security token
+     * Supported algorithms:
+     *         RS256 >> "SHA256withRSA"
+     *         RS384 >> "SHA384withRSA"
+     *         RS512 >> "SHA512withRSA"
+     *         ES256 >> "SHA256withECDSA"
+     *         ES384 >> "SHA384withECDSA"
+     *         ES512 >> "SHA512withECDSA"
+     *
+     * @param hashDesignator  the JOSE {@code alg} header value
+     * @return the corresponding JCA signature algorithm; null when none found
      */
-    public String getToken() {
-        return this.token;
+    @Override
+    public String algorithmLookup (String hashDesignator) {
+        switch (hashDesignator) {
+            case "RS256":
+                return "SHA256withRSA";
+            case "RS384":
+                return "SHA384withRSA";
+            case "RS512":
+                return "SHA512withRSA";
+            case "ES256":
+            case "ECDSA-SHA256":
+                return "SHA256withECDSA";
+            case "ES384":
+            case "ECDSA-SHA384":
+                return "SHA384withECDSA";
+            case "ES512":
+            case "ECDSA-SHA512":
+                return "SHA512withECDSA";
+            default:
+                return null;
+        }
     }
 }

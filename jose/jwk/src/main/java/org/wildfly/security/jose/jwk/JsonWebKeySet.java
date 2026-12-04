@@ -18,6 +18,7 @@
 
 package org.wildfly.security.jose.jwk;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
@@ -27,6 +28,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @author <a href="mailto:fjuma@redhat.com">Farah Juma</a>
  * @since 1.14.0
  */
+// members other than "keys" must be ignored (RFC 7517)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class JsonWebKeySet {
 
     @JsonProperty("keys")

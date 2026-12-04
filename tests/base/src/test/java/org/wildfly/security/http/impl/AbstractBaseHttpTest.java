@@ -19,6 +19,7 @@
 package org.wildfly.security.http.impl;
 
 import static org.wildfly.security.auth.server.ServerUtils.ELYTRON_PASSWORD_PROVIDERS;
+import static org.wildfly.security.http.HttpConstants.ALGORITHM;
 import static org.wildfly.security.http.HttpConstants.AUTHENTICATION_INFO;
 import static org.wildfly.security.http.HttpConstants.AUTHORIZATION;
 import static org.wildfly.security.http.HttpConstants.LOCATION;
@@ -165,6 +166,17 @@ public class AbstractBaseHttpTest {
         public TestingHttpServerRequest(String[] authorization) {
             if (authorization != null) {
                 requestHeaders.put(AUTHORIZATION, Arrays.asList(authorization));
+            }
+            this.remoteUser = null;
+            this.cookies = new ArrayList<>();
+        }
+
+        public TestingHttpServerRequest(String[] authorization, String algorithm) {
+            if (authorization != null) {
+                requestHeaders.put(AUTHORIZATION, Arrays.asList(authorization));
+            }
+            if (algorithm != null) {
+                requestHeaders.put(ALGORITHM, Arrays.asList(algorithm));
             }
             this.remoteUser = null;
             this.cookies = new ArrayList<>();
@@ -567,8 +579,11 @@ public class AbstractBaseHttpTest {
                 } else if (callback instanceof IdentityCredentialCallback) {
                     Credential credential = ((IdentityCredentialCallback) callback).getCredential();
                     if (token != null) {
-                        MatcherAssert.assertThat(credential, CoreMatchers.instanceOf(BearerTokenCredential.class));
-                        String obtainedToken = ((BearerTokenCredential) credential).getToken();
+                        String obtainedToken = null;
+                        if (credential instanceof BearerTokenCredential) {
+                            MatcherAssert.assertThat(credential, CoreMatchers.instanceOf(BearerTokenCredential.class));
+                            obtainedToken = ((BearerTokenCredential) credential).getToken();
+                        }
                         Assert.assertNotNull(obtainedToken);
                         Assert.assertEquals(obtainedToken, token);
                     } else {

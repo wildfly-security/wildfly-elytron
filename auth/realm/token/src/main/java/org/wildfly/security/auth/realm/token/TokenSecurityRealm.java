@@ -90,10 +90,9 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
     @Override
     public SupportLevel getEvidenceVerifySupport(Class<? extends Evidence> evidenceType, String algorithmName) throws RealmUnavailableException {
-        if (isBearerTokenEvidence(evidenceType)) {
+        if (isSupportedEvidence(evidenceType)) {
             return SupportLevel.POSSIBLY_SUPPORTED;
         }
-
         return SupportLevel.UNSUPPORTED;
     }
 
@@ -103,6 +102,14 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
     private boolean isBearerTokenEvidence(Class<?> evidenceType) {
         return BearerTokenEvidence.class.equals(evidenceType);
+    }
+
+    /**
+     * All token evidence is {@link BearerTokenEvidence}; the token's {@code alg} header (RS* or ES*)
+     * selects the verification path inside the validator.
+     */
+    private boolean isSupportedEvidence(Class<? extends Evidence> evidenceType) {
+        return isBearerTokenEvidence(evidenceType);
     }
 
     /**
@@ -127,15 +134,11 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
     final class TokenRealmIdentity implements RealmIdentity {
 
-        private final BearerTokenEvidence evidence;
+        private final Evidence evidence;
         private Attributes claims;
 
         TokenRealmIdentity(Evidence evidence) {
-            if (isBearerTokenEvidence(evidence)) {
-                this.evidence = BearerTokenEvidence.class.cast(evidence);
-            } else {
-                this.evidence = null;
-            }
+            this.evidence = evidence;
         }
 
         @Override
@@ -191,7 +194,7 @@ public final class TokenSecurityRealm implements SecurityRealm {
 
         @Override
         public SupportLevel getEvidenceVerifySupport(Class<? extends Evidence> evidenceType, String algorithmName) throws RealmUnavailableException {
-            if (isBearerTokenEvidence(evidenceType)) {
+            if (isSupportedEvidence(evidenceType)) {
                 return SupportLevel.SUPPORTED;
             }
 
@@ -213,14 +216,15 @@ public final class TokenSecurityRealm implements SecurityRealm {
             if (!isBearerTokenEvidence(evidence)) {
                 return null;
             }
-            BearerTokenEvidence tokenEvidence = BearerTokenEvidence.class.cast(evidence);
+
             try {
-                setClaims(strategy.validate(tokenEvidence));
+                setClaims(strategy.validate(BearerTokenEvidence.class.cast(evidence)));
                 return this.claims;
             } catch (RealmUnavailableException rue) {
                 throw rue;
             } catch (Exception unknown) {
-                ElytronMessages.log.debugf(unknown, "Failed to validate token evidence [%s]", tokenEvidence.getToken());
+                ElytronMessages.log.debugf(unknown, "Failed to validate token evidence of type [%s]",
+                    evidence.getClass().getSimpleName());
             }
             return null;
         }
