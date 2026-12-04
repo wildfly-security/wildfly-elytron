@@ -1,0 +1,380 @@
+---
+layout: post
+title: 'Testing OCSP stapling with WildFly Elytron'
+aliases: [/blog/ocsp-stapling]
+date: 2026-12-04
+tags: ocsp,ocsp-stapling,tls,certificate-revocation,wildfly-elytron
+synopsis: Use a local CA and an OCSP responder to test stapled certificate status in a WildFly Preview build.
+author: rawojeda
+---
+
+:toc: macro
+:toc-title:
+
+toc::[]
+
+== Introduction
+
+When a CA revokes a certificate before it expires, a TLS client can use the Online Certificate Status Protocol (OCSP) to check its status. With OCSP stapling, the server can fetch an OCSP response and include it in the TLS handshake.
+
+We are working on client support for OCSP stapling in WildFly. The changes are a Preview feature in open pull requests. TODO(version)
+
+== How it works
+
+The server can find the responder's URL in the certificate's Authority Information Access extension. When the client requests certificate status during the handshake, the server can fetch a signed response, cache it and send it with the certificate. An Elytron client configured to accept the staple can validate the response as part of its revocation checks.
+
+== Prerequisites
+
+* About 15 minutes.
+* A WildFly Preview distribution built with the OCSP stapling changes. TODO(distribution): document how to obtain a distribution for this walkthrough.
+* JDK 17 or 21, OpenSSL 3.x or later, Python 3 and Bash. Use OpenSSL for the commands below. The LibreSSL executable shipped with macOS does not support this walkthrough. If needed, set `OPENSSL` to the path of your OpenSSL executable.
+* A fresh working directory and free loopback ports. The example uses 28443 for HTTPS, 29990 for management and 28880 for OCSP. WildFly uses a port offset of 20000.
+
+Run all the commands from the same working directory. Let us first copy WildFly into that directory. Set `PREVIEW_DIST` to the absolute path of the unpacked distribution and export `JAVA_HOME` with the path to your JDK before running the commands.
+
+[source,bash,role="ocsp-exec",id="prepare"]
+----
+OPENSSL=${OPENSSL:-openssl}
+OCSP_PORT=28880
+TLS_PORT=28443
+MGMT_PORT=29990
+PASSWORD=password
+DEMO_DIR="$PWD"
+SERVER="$DEMO_DIR/server"
+
+cp -R "$PREVIEW_DIST" "$SERVER"
+----
+
+== Set up a test CA and OCSP responder
+
+Let us create a CA and use it to issue two certificates. The server certificate includes a DNS subject alternative name for `localhost` and points to our loopback OCSP responder. The other certificate has the OCSP Signing extended key usage and lets the responder sign status replies on the CA's behalf. Both are valid for 365 days. The server keystore holds the server key and chain, and the client trust store holds the CA certificate.
+
+[source,bash,role="ocsp-exec",id="pki"]
+----
+(
+pki="$DEMO_DIR/pki"
+mkdir "$pki"
+cd "$pki"
+mkdir newcerts
+touch index.txt
+printf '1000\n' > serial
+cat > ca.cnf <<EOF_CA
+[ ca ]
+default_ca = local_ca
+
+[ local_ca ]
+database = index.txt
+new_certs_dir = newcerts
+certificate = ca.crt
+private_key = ca.key
+serial = serial
+default_days = 365
+default_crl_days = 2
+default_md = sha256
+policy = names
+unique_subject = no
+
+[ names ]
+commonName = supplied
+
+[ server ]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost
+authorityInfoAccess = OCSP;URI:http://127.0.0.1:$OCSP_PORT/
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
+
+[ responder ]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, OCSPSigning
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid,issuer
+EOF_CA
+
+"$OPENSSL" req -new -x509 -newkey rsa:2048 -noenc -sha256 -days 365 \
+        -subj '/CN=Local OCSP test CA' -addext 'basicConstraints=critical,CA:TRUE' \
+        -addext 'keyUsage=critical,keyCertSign,cRLSign' -addext 'subjectKeyIdentifier=hash' \
+        -keyout ca.key -out ca.crt
+"$OPENSSL" req -new -newkey rsa:2048 -noenc -subj '/CN=localhost' \
+        -keyout server.key -out server.csr
+"$OPENSSL" ca -batch -config ca.cnf -extensions server -notext -days 365 \
+        -in server.csr -out server.crt
+"$OPENSSL" req -new -newkey rsa:2048 -noenc -subj '/CN=Local OCSP responder' \
+        -keyout responder.key -out responder.csr
+"$OPENSSL" ca -batch -config ca.cnf -extensions responder -notext -days 365 \
+        -in responder.csr -out responder.crt
+"$OPENSSL" pkcs12 -export -name localhost -inkey server.key -in server.crt \
+        -certfile ca.crt -out server.p12 -passout "pass:$PASSWORD"
+"$JAVA_HOME/bin/keytool" \
+        -importcert -noprompt -alias test-ca -file ca.crt -keystore trust.p12 \
+        -storetype PKCS12 -storepass "$PASSWORD"
+)
+----
+
+Now we can start the responder. The HTTP wrapper binds to loopback and invokes OpenSSL to sign replies using the CA's certificate index.
+
+[source,bash,role="ocsp-exec",id="responder"]
+----
+cat > ocsp-responder.py <<'PYTHON'
+import base64
+import binascii
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import unquote_to_bytes
+
+
+class Responder(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            request = base64.b64decode(unquote_to_bytes(self.path[1:]), validate=True)
+        except binascii.Error:
+            self.send_error(400, "Invalid OCSP request")
+            return
+        self.respond(request)
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", 0))
+        if not 0 < size <= 65536:
+            self.send_error(400, "Invalid OCSP request length")
+            return
+        self.respond(self.rfile.read(size))
+
+    def respond(self, request):
+        with TemporaryDirectory() as directory:
+            req, resp = (Path(directory) / name for name in ("request.der", "response.der"))
+            req.write_bytes(request)
+            subprocess.run([
+                sys.argv[1], "ocsp", "-index", "index.txt", "-CA", "ca.crt",
+                "-rsigner", "responder.crt", "-rkey", "responder.key", "-nmin", "10",
+                "-reqin", str(req), "-respout", str(resp),
+            ], cwd="pki", check=True, timeout=4)
+            response = resp.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/ocsp-response")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+with HTTPServer(("127.0.0.1", int(sys.argv[2])), Responder) as server:
+    print("OCSP responder ready", flush=True)
+    server.serve_forever()
+PYTHON
+python3 "$DEMO_DIR/ocsp-responder.py" "$OPENSSL" "$OCSP_PORT" > responder.log 2>&1 &
+OCSP_PID=$!
+
+wait_for_log() {
+    local message=$1 log=$2 pid=$3 deadline=$((SECONDS + 60))
+    until grep -Fq "$message" "$log"; do
+        if ! kill -0 "$pid" 2>/dev/null || ((SECONDS >= deadline)); then
+            printf 'Timed out or process exited; see %s\n' "$log" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+wait_for_log 'OCSP responder ready' responder.log "$OCSP_PID"
+----
+
+== Configure the server
+
+Start the copied server with `--stability=preview`. The command waits for the WildFly startup message before we configure the server.
+
+[source,bash,role="ocsp-exec",id="start-server"]
+----
+"$SERVER/bin/standalone.sh" --stability=preview -b 127.0.0.1 -bmanagement 127.0.0.1 \
+    -Djboss.socket.binding.port-offset=20000 > wildfly.log 2>&1 &
+WF_PID=$!
+wait_for_log WFLYSRV0025 wildfly.log "$WF_PID"
+----
+
+Let us configure the server keystore, key manager and server SSL context, then attach the context to the HTTPS listener. Set `jdk.tls.server.enableStatusRequestExtension` through `/system-property`. JSSE reads this JVM-wide setting to enable stapling. The example also sets `jdk.tls.stapling.responseTimeout` to 3000 milliseconds, the time JSSE can wait for a response. Elytron exposes the stapling option on the client trust manager. The server SSL context relies on the JVM settings.
+
+The batch creates a dedicated trust manager to show how to enable staple validation for consumers of that resource. The standalone client later in the example uses its own trust store. After the batch, reload WildFly and wait for the management API to report that it is running.
+
+[source,bash,role="ocsp-exec",id="server"]
+----
+cli() {
+    "$SERVER/bin/jboss-cli.sh" --connect "--controller=127.0.0.1:$MGMT_PORT" "$@"
+}
+
+cp pki/server.p12 "$SERVER/standalone/configuration/ocsp-server.p12"
+cp pki/trust.p12 "$SERVER/standalone/configuration/ocsp-trust.p12"
+cat > server.cli <<'CLI'
+batch
+/system-property=jdk.tls.server.enableStatusRequestExtension:add(value=true)
+/system-property=jdk.tls.stapling.responseTimeout:add(value=3000)
+/subsystem=elytron/key-store=ocsp-server:add(path=ocsp-server.p12,relative-to=jboss.server.config.dir,type=PKCS12,credential-reference={clear-text=password})
+/subsystem=elytron/key-manager=ocsp-server:add(key-store=ocsp-server,credential-reference={clear-text=password})
+/subsystem=elytron/server-ssl-context=ocsp-server:add(key-manager=ocsp-server)
+/subsystem=undertow/server=default-server/https-listener=https:write-attribute(name=ssl-context,value=ocsp-server)
+/subsystem=elytron/key-store=ocsp-trust:add(path=ocsp-trust.p12,relative-to=jboss.server.config.dir,type=PKCS12,credential-reference={clear-text=password})
+/subsystem=elytron/trust-manager=ocsp-dedicated:add(key-store=ocsp-trust)
+/subsystem=elytron/trust-manager=ocsp-dedicated:write-attribute(name=accept-ocsp-stapling,value=true)
+run-batch
+CLI
+
+cli --file=server.cli
+cli --command=reload
+
+deadline=$((SECONDS + 60))
+until cli '--command=:read-attribute(name=server-state)' > server-state.log 2>&1 &&
+    grep -Fq '"result" => "running"' server-state.log; do
+    if ! kill -0 "$WF_PID" 2>/dev/null || ((SECONDS >= deadline)); then
+        printf 'WildFly did not reach running state; see server-state.log\n' >&2
+        exit 1
+    fi
+    sleep 1
+done
+----
+
+== Check that the server staples
+
+Now we can request certificate status during the handshake. The last command shows the OCSP response status and certificate verification result from `openssl-status.log`.
+
+[source,bash,role="ocsp-exec",id="staple"]
+----
+"$OPENSSL" s_client -connect "127.0.0.1:$TLS_PORT" -servername localhost \
+    -verify_hostname localhost -verify_return_error -CAfile pki/ca.crt \
+    -tls1_2 -status </dev/null > openssl-status.log 2>&1
+grep -oE 'OCSP Response Status:.*|Cert Status:.*|Verify return code:.*' openssl-status.log
+----
+
+[source,text]
+----
+OCSP Response Status: successful (0x0)
+Cert Status: good
+Verify return code: 0 (ok)
+----
+
+== Configure a WildFly client
+
+Let us create a `wildfly-config.xml` in the `urn:elytron:client:preview:1.8` namespace. The SSL context for `localhost` uses the CA trust store and enables `accept-ocsp-stapling`. The small Java program uses that context for its HTTPS connection. Compile and run it with the `jboss-client.jar` from the distribution.
+
+[source,bash,role="ocsp-exec",id="client"]
+----
+cat > wildfly-config.xml <<EOF_XML
+<configuration>
+    <authentication-client xmlns="urn:elytron:client:preview:1.8">
+        <ssl-context-rules>
+            <rule use-ssl-context="localhost-tls"><match-host name="localhost"/></rule>
+        </ssl-context-rules>
+        <key-stores>
+            <key-store name="test-ca" type="PKCS12">
+                <file name="$DEMO_DIR/pki/trust.p12"/>
+                <key-store-clear-password password="$PASSWORD"/>
+            </key-store>
+        </key-stores>
+        <ssl-contexts>
+            <ssl-context name="localhost-tls">
+                <trust-store key-store-name="test-ca"/>
+                <accept-ocsp-stapling accept-ocsp="true"/>
+            </ssl-context>
+        </ssl-contexts>
+    </authentication-client>
+</configuration>
+EOF_XML
+
+cat > BlogClient.java <<'JAVA_SOURCE'
+import java.net.URI;
+import javax.net.ssl.HttpsURLConnection;
+import org.wildfly.security.auth.client.AuthenticationContext;
+import org.wildfly.security.auth.client.AuthenticationContextConfigurationClient;
+
+public class BlogClient {
+    public static void main(String[] args) throws Exception {
+        URI uri = URI.create(args[0]);
+        var elytron = new AuthenticationContextConfigurationClient();
+        var sslContext = elytron.getSSLContext(uri, AuthenticationContext.captureCurrent());
+
+        var connection = (HttpsURLConnection) uri.toURL().openConnection();
+        connection.setSSLSocketFactory(sslContext.getSocketFactory());
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(8000);
+        try {
+            System.out.println("HTTPS STATUS: " + connection.getResponseCode());
+        } finally {
+            connection.disconnect();
+        }
+    }
+}
+JAVA_SOURCE
+CLIENT_JAR="$SERVER/bin/client/jboss-client.jar"
+"$JAVA_HOME/bin/javac" -cp "$CLIENT_JAR" BlogClient.java
+
+run_client() {
+    "$JAVA_HOME/bin/java" -Dwildfly.config.url="file:$DEMO_DIR/wildfly-config.xml" \
+        -Dhttps.protocols=TLSv1.2 -Djava.net.preferIPv4Stack=true \
+        -Djdk.tls.client.enableStatusRequestExtension=true \
+        "$@" -cp ".:$CLIENT_JAR" BlogClient "https://localhost:$TLS_PORT/"
+}
+run_client
+----
+
+The WildFly welcome page responds with HTTP 200.
+
+[source,text]
+----
+HTTPS STATUS: 200
+----
+
+== Try the client with the responder stopped
+
+Once the server has obtained a response, stop the responder and start a new Java process. If the server still has the staple cached, the client can validate the chain and connect. The second run saves the handshake and certificate-path debug output to `client-offline.log`.
+
+[source,bash,role="ocsp-exec",id="offline"]
+----
+kill "$OCSP_PID"
+wait "$OCSP_PID" 2>/dev/null || true
+OCSP_PID=
+run_client -Djavax.net.debug=ssl,handshake -Djava.security.debug=certpath > client-offline.log 2>&1
+grep -oE 'Consuming server CertificateStatus handshake message|Found cached OCSP response|HTTPS STATUS: [0-9]+' client-offline.log
+----
+
+[source,text]
+----
+Consuming server CertificateStatus handshake message
+Found cached OCSP response
+HTTPS STATUS: 200
+----
+
+With neither a staple nor a responder, this client rejects the connection. With the responder stopped here, HTTP 200 and the cached-response trace show that the client used the staple.
+
+When you are finished, shut down WildFly through the CLI.
+
+[source,bash,role="ocsp-exec",id="stop-server"]
+----
+cli --command=shutdown
+----
+
+== Things to know
+
+* Use a dedicated trust manager when you want to enable the Preview attribute for a particular set of TLS consumers. Server stapling and client validation are configured separately.
+* In this configuration, accepting a revoked staple causes an `SSLHandshakeException` with a `CertificateRevokedException` in the cause chain. With `accept-ocsp="false"` and no other revocation mechanism configured, the same endpoint returned HTTP 200.
+* TODO(stability): verify the trust-manager model with compatible profiles at other stability levels.
+
+== What we verified
+
+[NOTE]
+====
+The runtime tests used Temurin 17.0.13 and 21.0.5, OpenSSL 4.0.3 and a local WildFly Preview snapshot (WildFly 43.0.0.Beta1-SNAPSHOT, Core 35.0.0.Beta4-SNAPSHOT and Elytron 2.10.0.CR1-SNAPSHOT). We replayed all nine command blocks on both Temurin 17.0.13 and 21.0.5. The Preview XML parser rejected the configuration without trust material with `ELY14009`. The server fetched the response once and clients validated the cached staple after the responder stopped. With server stapling disabled, the client queried the responder directly. Both runtime tests checked stapling after a management reload. Whether stapling itself requires a reload was not tested separately.
+====
+
+== Getting Involved
+
+Share your feedback in the https://wildfly.zulipchat.com/#narrow/stream/173102-wildfly-elytron[wildfly-elytron stream on Zulip] or in https://github.com/wildfly/wildfly-proposals/pull/891[wildfly-proposals #891].
+
+== Resources
+
+* https://github.com/wildfly-security/wildfly-elytron/pull/2519[Elytron client implementation]
+* https://github.com/wildfly/wildfly-core/pull/7014[WildFly Core trust-manager integration]
+* https://github.com/wildfly/wildfly/pull/20718[WildFly OCSP stapling documentation pull request]
+* https://www.rfc-editor.org/rfc/rfc6960[OCSP (RFC 6960)]
+* TODO(release-docs): link to the published WildFly client and server guides.
