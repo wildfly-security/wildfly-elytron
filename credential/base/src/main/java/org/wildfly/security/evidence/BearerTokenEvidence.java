@@ -34,16 +34,18 @@ public final class BearerTokenEvidence extends CommonTokenEvidence {
     }
 
     /**
-     * Returns the digital signature algorithm associated with
-     * the designator for the cryptographic hash function.
+     * Returns the JCA digital signature algorithm for the token's JOSE {@code alg} header value.
      *
-     * Table for elliptic curves
-     *         RS256 >> "SHA256withRSA"  SHA-256
-     *         RS384 >> "SHA384withRSA"  SHA-384
-     *         RS521 >> "SHA512withRSA"  SHA-512
+     * Supported algorithms:
+     *         RS256 >> "SHA256withRSA"
+     *         RS384 >> "SHA384withRSA"
+     *         RS512 >> "SHA512withRSA"
+     *         ES256 >> "SHA256withECDSA"
+     *         ES384 >> "SHA384withECDSA"
+     *         ES512 >> "SHA512withECDSA"
      *
-     * @param hashDesignator  designator for the cryptographic hash function
-     * @return the corresponding digital signature algorithm; null when none found
+     * @param hashDesignator  the JOSE {@code alg} header value
+     * @return the corresponding JCA signature algorithm; null when none found
      */
     @Override
     public String algorithmLookup (String hashDesignator) {
@@ -54,6 +56,15 @@ public final class BearerTokenEvidence extends CommonTokenEvidence {
                 return "SHA384withRSA";
             case "RS512":
                 return "SHA512withRSA";
+            case "ES256":
+            case "ECDSA-SHA256":
+                return "SHA256withECDSA";
+            case "ES384":
+            case "ECDSA-SHA384":
+                return "SHA384withECDSA";
+            case "ES512":
+            case "ECDSA-SHA512":
+                return "SHA512withECDSA";
             default:
                 return null;
         }

@@ -7,9 +7,11 @@ package org.wildfly.security.auth.realm.token.validator;
 
 import static org.wildfly.security.auth.realm.token._private.ElytronMessages.log;
 
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.security.PublicKey;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import javax.net.ssl.HostnameVerifier;
@@ -18,9 +20,14 @@ import javax.net.ssl.SSLContext;
 
 import jakarta.json.Json;
 
+import org.wildfly.security.jose.jwk.JWK;
+import org.wildfly.security.jose.jwk.JWKParser;
+import org.wildfly.security.jose.jwk.JsonWebKeySet;
 import org.wildfly.security.jose.jwk.JsonWebKeySetUtil;
 import org.wildfly.security.jose.jwks.JwksCache;
 import org.wildfly.security.jose.jwks.JwksConfig;
+import org.wildfly.security.jose.jwks.JwksException;
+import org.wildfly.security.jose.util.JsonSerialization;
 
 /**
  * Owns every key-resolution strategy {@link JwtValidator} supports.
@@ -37,12 +44,10 @@ class TokenKeyManager {
     private final PublicKey defaultPublicKey;
     private final URL jkuFallbackUrl;
     private final URL publicKeyUrl;
-    /** RSA keys from {@code jku} / {@link #jkuFallbackUrl}, used for bearer (RSA signed) tokens. */
+    /** Keys from {@code jku} / {@link #jkuFallbackUrl}. Each key is cached under {@code keyType|kid} so that an RSA
+     * key and an EC key sharing a {@code kid} don't overwrite each other and the one matching the token's algorithm
+     * is selected at resolution time. */
     private final JwksCache jwksCache;
-
-    /** EC keys from {@code jku} / {@link #jkuFallbackUrl}, used only for elliptic curve token evidence, so that an
-     * EC key can never replace the RSA key a bearer token needs (and vice versa) when both share a {@code kid}. */
-    private final JwksCache ecJwksCache;
 
     /** Backs {@link #publicKeyUrl}. A separate instance from {@link #jwksCache}:
      * different content format (single PEM key, not a JWKS document). */
@@ -61,14 +66,16 @@ class TokenKeyManager {
         HostnameVerifier hv = hostnameVerifier != null ? hostnameVerifier : HttpsURLConnection.getDefaultHostnameVerifier();
 
         if (sslContext != null) {
-            this.jwksCache = jkuCache("RSA", sslContext, hv, updateTimeout, connectionTimeout, readTimeout,
-                    minTimeBetweenRequests);
-            this.ecJwksCache = jkuCache("EC", sslContext, hv, updateTimeout, connectionTimeout, readTimeout,
-                    minTimeBetweenRequests);
+            this.jwksCache = new JwksCache(JwksConfig.builder()
+                    .fetcher(new JdkJwksFetcher(sslContext, hv, connectionTimeout, readTimeout))
+                    .keySetParser(TokenKeyManager::parseKeysByKidAndType)
+                    .cacheTtlMs(updateTimeout)
+                    .minTimeBetweenRequestsMs(minTimeBetweenRequests)
+                    .preserveStaleOnFailure(false)
+                    .build());
         } else {
             log.tokenRealmJwtNoSSLIgnoringJku();
             this.jwksCache = null;
-            this.ecJwksCache = null;
         }
 
         if (sslContext != null && publicKeyUrl != null) {
@@ -85,18 +92,36 @@ class TokenKeyManager {
     }
 
     /**
-     * Creates the cache of the keys of the given type ({@code RSA} or {@code EC}) from JWK Set URLs. A failed refresh
-     * keeps the keys already cached until they expire.
+     * Parses a JWK Set, keying every supported key by {@code keyType|kid} so that an RSA key and an EC key sharing a
+     * {@code kid} can both be cached and the one matching the token's algorithm is selected at resolution time. A key
+     * that cannot be used is skipped so the others remain usable.
      */
-    private static JwksCache jkuCache(String keyType, SSLContext sslContext, HostnameVerifier hostnameVerifier,
-                                      long updateTimeout, int connectionTimeout, int readTimeout, int minTimeBetweenRequests) {
-        return new JwksCache(JwksConfig.builder()
-                .fetcher(new JdkJwksFetcher(sslContext, hostnameVerifier, connectionTimeout, readTimeout))
-                .keyFilter(JsonWebKeySetUtil.SUPPORTED_KEY_TYPE.and(jwk -> keyType.equals(jwk.getKeyType())))
-                .cacheTtlMs(updateTimeout)
-                .minTimeBetweenRequestsMs(minTimeBetweenRequests)
-                .preserveStaleOnFailure(false)
-                .build());
+    private static Map<String, PublicKey> parseKeysByKidAndType(byte[] rawBytes) throws JwksException {
+        JsonWebKeySet jwks;
+        try {
+            jwks = JsonSerialization.readValue(rawBytes, JsonWebKeySet.class);
+        } catch (IOException | RuntimeException e) {
+            throw new JwksException("Malformed JWKS content", e);
+        }
+        if (jwks == null || jwks.getKeys() == null) {
+            throw new JwksException("Malformed JWKS content: no \"keys\" array");
+        }
+        Map<String, PublicKey> result = new HashMap<>();
+        for (JWK jwk : jwks.getKeys()) {
+            try {
+                if (JsonWebKeySetUtil.SUPPORTED_KEY_TYPE.test(jwk)) {
+                    result.put(cacheKey(jwk.getKeyId(), jwk.getKeyType()), JWKParser.toPublicKey(jwk));
+                }
+            } catch (RuntimeException e) {
+                log.debugf(e, "Ignoring JWK with kid '%s' that cannot be used", jwk == null ? null : jwk.getKeyId());
+            }
+        }
+        return result;
+    }
+
+    /** Cache key combining the key type ({@code RSA}/{@code EC}) and {@code kid} so the two types never collide. */
+    private static String cacheKey(String kid, String keyType) {
+        return keyType + "|" + kid;
     }
 
     /**
@@ -121,7 +146,8 @@ class TokenKeyManager {
      * @return the resolved public key, or {@code null} if none could be resolved
      */
     PublicKey resolve(String kid, String jku, boolean forceRefresh, boolean ellipticCurve) {
-        JwksCache cache = ellipticCurve ? ecJwksCache : jwksCache;
+        JwksCache cache = jwksCache;
+        String keyType = ellipticCurve ? "EC" : "RSA";
         if (kid == null) {
             if (publicKeyUrlCache != null) {
                 PublicKey remoteKey = publicKeyUrlCache.getAnyKey(publicKeyUrl, forceRefresh);
@@ -146,7 +172,7 @@ class TokenKeyManager {
                 return null;
             }
             try {
-                return cache.getPublicKey(kid, new URL(jku), forceRefresh);
+                return cache.getPublicKey(cacheKey(kid, keyType), new URL(jku), forceRefresh);
             } catch (MalformedURLException e) {
                 log.debug("Invalid jku URL.");
                 return null;
@@ -171,7 +197,7 @@ class TokenKeyManager {
                     log.debug("Cannot validate token, jku fallback URL is not allowed");
                     return null;
                 }
-                return cache.getPublicKey(kid, jkuFallbackUrl, forceRefresh);
+                return cache.getPublicKey(cacheKey(kid, keyType), jkuFallbackUrl, forceRefresh);
             }
             if (namedKeys.isEmpty()) {
                 log.debug("Cannot validate token with kid claim.");

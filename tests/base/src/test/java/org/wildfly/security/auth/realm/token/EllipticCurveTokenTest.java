@@ -5,7 +5,6 @@
 
 package org.wildfly.security.auth.realm.token;
 
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -15,16 +14,16 @@ import java.util.Arrays;
 import java.util.Base64;
 
 import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.crypto.impl.ECDSA;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.JWSAlgorithm;
 
 import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createJwt;
+import static org.wildfly.security.realm.token.test.util.JwtTestUtil.createClaims;
 
 import org.wildfly.common.bytes.ByteStringBuilder;
-import org.wildfly.security.auth.SupportLevel;
-import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
+import org.wildfly.security.evidence.BearerTokenEvidence;
 import org.wildfly.security.auth.realm.token.validator.JwtValidator;
-import org.wildfly.security.auth.realm.token.validator.OAuth2IntrospectValidator;
 import org.wildfly.security.auth.server.RealmIdentity;
 import org.wildfly.security.pem.Pem;
 
@@ -57,7 +56,7 @@ public class EllipticCurveTokenTest {
             .build();
 
         RealmIdentity realmIdentity = securityRealm.getRealmIdentity(
-            new EllipticCurveTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_256),
+            new BearerTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_256),
                 JWSAlgorithm.ES256, 10, -1, null, null)));
 
         assertNotNull(realmIdentity);
@@ -83,7 +82,7 @@ public class EllipticCurveTokenTest {
             .build();
 
         RealmIdentity realmIdentity = securityRealm.getRealmIdentity(
-            new EllipticCurveTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_384),
+            new BearerTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_384),
                 JWSAlgorithm.ES384, 10, -1, null, null)));
 
         assertNotNull(realmIdentity);
@@ -111,7 +110,7 @@ public class EllipticCurveTokenTest {
             .build();
 
         RealmIdentity realmIdentity = securityRealm.getRealmIdentity(
-            new EllipticCurveTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_521),
+            new BearerTokenEvidence(createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_521),
                 JWSAlgorithm.ES512, 10, -1, null, null)));
 
         assertNotNull(realmIdentity);
@@ -142,7 +141,7 @@ public class EllipticCurveTokenTest {
                 .publicKey(publicKeyPem.toArray()).build())
             .build();
 
-        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(tamperedJwt));
+        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new BearerTokenEvidence(tamperedJwt));
         assertFalse(realmIdentity.exists());
     }
 
@@ -169,7 +168,7 @@ public class EllipticCurveTokenTest {
                 .publicKey(publicKeyPem.toArray()).build())
             .build();
 
-        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(malformedJwt));
+        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new BearerTokenEvidence(malformedJwt));
         assertFalse(realmIdentity.exists());
     }
 
@@ -195,80 +194,42 @@ public class EllipticCurveTokenTest {
                 .publicKey(publicKeyPem.toArray()).build())
             .build();
 
-        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(malformedJwt));
+        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new BearerTokenEvidence(malformedJwt));
         assertFalse(realmIdentity.exists());
     }
 
     @Test
     public void testAlgHeaderAgainstMismatchedCurveKeyFailsCleanly() throws Exception {
-        KeyPairGenerator p256Generator = KeyPairGenerator.getInstance("EC");
-        p256Generator.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair signingKeyPair = p256Generator.generateKeyPair(); // genuinely signs the token: P-256/ES256
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp521r1"));
+        KeyPair keyPair = generator.generateKeyPair();
 
-        KeyPairGenerator p384Generator = KeyPairGenerator.getInstance("EC");
-        p384Generator.initialize(new ECGenParameterSpec("secp384r1"));
-        KeyPair configuredKeyPair = p384Generator.generateKeyPair(); // realm is configured with an unrelated P-384 key
+        String encodedHeader = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("{\"alg\":\"ES256\",\"typ\":\"jwt\"}".getBytes(StandardCharsets.UTF_8));
+        String encodedClaims = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(createClaims(60, -1).build().toString().getBytes(StandardCharsets.UTF_8));
+        String signingInput = encodedHeader + "." + encodedClaims;
 
-        String jwt = createJwt(new ECDSASigner(signingKeyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 10, -1, null, null);
+        Signature signer = Signature.getInstance("SHA256withECDSA");
+        signer.initSign(keyPair.getPrivate());
+        signer.update(signingInput.getBytes(StandardCharsets.UTF_8));
+        // JWS requires the fixed-length P1363 (R||S) form; P-521 => 2 * 66 = 132 bytes
+        byte[] p1363Signature = ECDSA.transcodeSignatureToConcat(signer.sign(), 132);
+        String jwt = signingInput + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(p1363Signature);
 
-        ByteStringBuilder mismatchedPublicKeyPem = new ByteStringBuilder();
-        Pem.generatePemPublicKey(mismatchedPublicKeyPem, configuredKeyPair.getPublic());
+        ByteStringBuilder publicKeyPem = new ByteStringBuilder();
+        Pem.generatePemPublicKey(publicKeyPem, keyPair.getPublic());
 
         TokenSecurityRealm securityRealm = TokenSecurityRealm.builder()
             .principalClaimName("sub")
             .validator(JwtValidator.builder()
                 .issuer("elytron-oauth2-realm")
                 .audience("my-app-valid")
-                .publicKey(mismatchedPublicKeyPem.toArray()).build())
+                .publicKey(publicKeyPem.toArray()).build())
             .build();
 
-        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(jwt));
+        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new BearerTokenEvidence(jwt));
         assertFalse(realmIdentity.exists());
-    }
-
-    @Test
-    public void testEllipticCurveEvidenceThroughOAuth2IntrospectValidatorFailsCleanly() throws Exception {
-        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("EC");
-        keyPairGenerator.initialize(new ECGenParameterSpec("secp256r1"));
-        KeyPair keyPair = keyPairGenerator.generateKeyPair();
-
-        String jwt = createJwt(new ECDSASigner(keyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 10, -1, null, null);
-
-        // OAuth2IntrospectValidator has no EC verification logic at all.
-        // Must fail cleanly without any network call.
-        TokenSecurityRealm securityRealm = TokenSecurityRealm.builder()
-            .principalClaimName("sub")
-            .validator(OAuth2IntrospectValidator.builder()
-                .tokenIntrospectionUrl(new URL("http://localhost/unreachable-introspect"))
-                .clientId("test-client")
-                .clientSecret("test-secret")
-                .build())
-            .build();
-
-        RealmIdentity realmIdentity = securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(jwt));
-        assertFalse(realmIdentity.exists());
-    }
-
-    @Test
-    public void testGetEvidenceVerifySupportVariesByConfiguredValidator() throws Exception {
-        TokenSecurityRealm jwtBackedRealm = TokenSecurityRealm.builder()
-            .validator(JwtValidator.builder()
-                .issuer("elytron-oauth2-realm")
-                .audience("my-app-valid")
-                .build())
-            .build();
-        assertEquals(SupportLevel.POSSIBLY_SUPPORTED,
-            jwtBackedRealm.getEvidenceVerifySupport(EllipticCurveTokenEvidence.class, null));
-
-        TokenSecurityRealm oauth2BackedRealm = TokenSecurityRealm.builder()
-            .validator(OAuth2IntrospectValidator.builder()
-                .tokenIntrospectionUrl(new URL("http://localhost/unreachable-introspect"))
-                .clientId("test-client")
-                .clientSecret("test-secret")
-                .build())
-            .build();
-        assertEquals(SupportLevel.UNSUPPORTED,
-            oauth2BackedRealm.getEvidenceVerifySupport(EllipticCurveTokenEvidence.class, null));
     }
 
     @Test
@@ -282,7 +243,7 @@ public class EllipticCurveTokenTest {
                 .build();
 
         String es256 = signedJwt("ES256", "SHA256withECDSAinP1363Format", keyPair);
-        assertTrue(securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(es256)).exists());
+        assertTrue(securityRealm.getRealmIdentity(new BearerTokenEvidence(es256)).exists());
 
         // the same signature with zero padding in front of R and S is longer than the P-256 signature size
         String[] parts = es256.split("[.]");
@@ -291,7 +252,7 @@ public class EllipticCurveTokenTest {
         System.arraycopy(signature, 0, padded, 1, 32);
         System.arraycopy(signature, 32, padded, 34, 32);
         String paddedJwt = parts[0] + "." + parts[1] + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(padded);
-        assertFalse(securityRealm.getRealmIdentity(new EllipticCurveTokenEvidence(paddedJwt)).exists());
+        assertFalse(securityRealm.getRealmIdentity(new BearerTokenEvidence(paddedJwt)).exists());
     }
 
     private static String signedJwt(String alg, String jcaAlgorithm, KeyPair keyPair) throws Exception {

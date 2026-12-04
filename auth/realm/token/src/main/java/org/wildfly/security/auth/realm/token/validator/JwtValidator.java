@@ -205,28 +205,45 @@ public class JwtValidator implements TokenValidator {
             return true;
         }
 
-        if (evidence instanceof BearerTokenEvidence) {
-            String encodedHeader = parts[0];
-            String encodedClaims = parts[1];
-            String encodedSignature = parts[2];
-
-            try {
-                byte[] decodedSignature = Base64.getUrlDecoder().decode(encodedSignature);
-
-                Signature signature = createSignature(encodedHeader, encodedClaims, evidence, forceKeyRefresh);
-                boolean verify = signature != null ? ByteIterator.ofBytes(decodedSignature).verify(signature) : false;
-
-                if (!verify) {
-                    log.debug("Signature verification failed");
-                }
-
-                return verify;
-            } catch (Exception cause) {
-                throw log.tokenRealmJwtSignatureCheckFailed(cause);
-            }
+        if (isEllipticCurveToken(parts[0])) {
+            return verifyECDSASignature(parts, evidence, forceKeyRefresh);
         }
 
-        return verifyECDSASignature(parts, evidence, forceKeyRefresh);
+        String encodedHeader = parts[0];
+        String encodedClaims = parts[1];
+        String encodedSignature = parts[2];
+
+        try {
+            byte[] decodedSignature = Base64.getUrlDecoder().decode(encodedSignature);
+
+            Signature signature = createSignature(encodedHeader, encodedClaims, evidence, forceKeyRefresh);
+            boolean verify = signature != null ? ByteIterator.ofBytes(decodedSignature).verify(signature) : false;
+
+            if (!verify) {
+                log.debug("Signature verification failed");
+            }
+
+            return verify;
+        } catch (Exception cause) {
+            throw log.tokenRealmJwtSignatureCheckFailed(cause);
+        }
+    }
+
+    /**
+     * Determines from the token header whether this is an Elliptic Curve (ES*) token, which needs the
+     * ECDSA (P1363 to DER) verification path rather than the RSA path. Returns {@code false} when the
+     * header cannot be read; the RSA path then surfaces the malformed token through its own handling.
+     */
+    private static boolean isEllipticCurveToken(String encodedHeader) {
+        try {
+            byte[] headerDecoded = Base64.getUrlDecoder().decode(encodedHeader);
+            try (JsonReader jsonReader = Json.createReader(ByteIterator.ofBytes(headerDecoded).asInputStream())) {
+                JsonString alg = (JsonString) jsonReader.readObject().get("alg");
+                return alg != null && alg.getString().startsWith("ES");
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private boolean verifyECDSASignature(String[] parts, CommonTokenEvidence evidence, boolean forceKeyRefresh) {
@@ -254,13 +271,17 @@ public class JwtValidator implements TokenValidator {
             headerAlg = resolveAlgorithm(headers, evidence);
 
             // Retrieve the user's publicKey
-            PublicKey publicKey = resolvePublicKey(headers, evidence, forceKeyRefresh);
+            PublicKey publicKey = resolvePublicKey(headers, forceKeyRefresh);
             if (publicKey == null) {
                 log.debug("Public key could not be resolved.");
                 return false;
             }
             if (publicKey instanceof ECPublicKey && !isCanonicalSignature((ECPublicKey) publicKey, jwsSignatureBytes)) {
                 log.debug("ECDSA signature length does not match the curve of the key.");
+                return false;
+            }
+            if (publicKey instanceof ECPublicKey && !curveMatchesAlgorithm((ECPublicKey) publicKey, headerAlg)) {
+                log.debug("Token algorithm does not match the public key curve (RFC 7518 section 3.4).");
                 return false;
             }
 
@@ -299,6 +320,25 @@ public class JwtValidator implements TokenValidator {
     private static boolean isCanonicalSignature(ECPublicKey publicKey, byte[] p1363Signature) {
         int fieldSize = publicKey.getParams().getCurve().getField().getFieldSize();
         return p1363Signature.length == 2 * ((fieldSize + 7) / 8);
+    }
+
+    /**
+     * RFC 7518 section 3.4 pins each ECDSA algorithm to one curve: ES256 to P-256, ES384 to P-384 and
+     * ES512 to P-521. JCA's {@code SHAnnnwithECDSA} does not enforce this (e.g. {@code SHA256withECDSA}
+     * verifies happily against a P-521 key), so the key's curve is checked against the token algorithm.
+     */
+    private static boolean curveMatchesAlgorithm(ECPublicKey publicKey, String signatureAlgorithm) {
+        int fieldSize = publicKey.getParams().getCurve().getField().getFieldSize();
+        switch (signatureAlgorithm) {
+            case "SHA256withECDSA":
+                return fieldSize == 256; // P-256
+            case "SHA384withECDSA":
+                return fieldSize == 384; // P-384
+            case "SHA512withECDSA":
+                return fieldSize == 521; // P-521
+            default:
+                return false;
+        }
     }
 
     /**
@@ -430,7 +470,7 @@ public class JwtValidator implements TokenValidator {
         String headerAlg = resolveAlgorithm(headers, evidence);
         Signature signature = Signature.getInstance(headerAlg);
         try {
-            PublicKey publicKey = resolvePublicKey(headers, evidence, forceKeyRefresh);
+            PublicKey publicKey = resolvePublicKey(headers, forceKeyRefresh);
             if (publicKey == null) {
                 log.debug("Public key could not be resolved.");
                 return null;
@@ -464,11 +504,13 @@ public class JwtValidator implements TokenValidator {
         return sigAlgorithm;
     }
 
-    private PublicKey resolvePublicKey(JsonObject headers, CommonTokenEvidence evidence, boolean forceKeyRefresh) {
+    private PublicKey resolvePublicKey(JsonObject headers, boolean forceKeyRefresh) {
         JsonString kid = headers.getJsonString("kid");
         JsonString jku = headers.getJsonString("jku");
-        return keyManager.resolve(kid != null ? kid.getString() : null, jku != null ? jku.getString() : null, forceKeyRefresh,
-                !(evidence instanceof BearerTokenEvidence));
+        JsonString alg = (JsonString) headers.get("alg");
+        boolean ellipticCurve = alg != null && alg.getString().startsWith("ES");
+        return keyManager.resolve(kid != null ? kid.getString() : null, jku != null ? jku.getString() : null,
+                forceKeyRefresh, ellipticCurve);
     }
 
     private static long currentTimeInSeconds() {

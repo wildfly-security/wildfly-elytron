@@ -85,7 +85,6 @@ import org.wildfly.security.auth.server.RealmUnavailableException;
 import org.wildfly.security.auth.server.SecurityRealm;
 import org.wildfly.security.authz.Attributes;
 import org.wildfly.security.evidence.BearerTokenEvidence;
-import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.Evidence;
 import org.wildfly.security.pem.Pem;
 import org.wildfly.security.realm.token.test.util.RsaJwk;
@@ -1669,7 +1668,7 @@ public class JwtSecurityRealmTest {
             // bearer tokens keep using the RSA key although an EC key with the same kid follows it
             assertIdentityExist(securityRealm, jkuEvidence(keyPair1, "1", jku));
             // elliptic curve token evidence uses the EC key with that kid
-            assertIdentityExist(securityRealm, new EllipticCurveTokenEvidence(createJwt(
+            assertIdentityExist(securityRealm, new BearerTokenEvidence(createJwt(
                     new ECDSASigner(ecKeyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 60, -1, "1", new URI(jku))));
         } finally {
             server.setDispatcher(createTokenDispatcher(jwksResponse));
@@ -1729,7 +1728,7 @@ public class JwtSecurityRealmTest {
 
             // the endpoint now serves an EC key: the cached RSA key cannot verify ES256, the forced refresh recovers
             dispatcher.body = pemPublicKey(ecKeyPair.getPublic());
-            assertIdentityExist(securityRealm, new EllipticCurveTokenEvidence(createJwt(
+            assertIdentityExist(securityRealm, new BearerTokenEvidence(createJwt(
                     new ECDSASigner(ecKeyPair.getPrivate(), Curve.P_256), JWSAlgorithm.ES256, 60, -1, null, null)));
             assertEquals(2, dispatcher.requests.get());
         } finally {

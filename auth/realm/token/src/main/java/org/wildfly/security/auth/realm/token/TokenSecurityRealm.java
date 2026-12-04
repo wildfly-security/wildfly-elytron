@@ -21,7 +21,6 @@ package org.wildfly.security.auth.realm.token;
 import org.wildfly.common.Assert;
 import org.wildfly.security.auth.principal.NamePrincipal;
 import org.wildfly.security.auth.realm.token._private.ElytronMessages;
-import org.wildfly.security.auth.realm.token.validator.JwtValidator;
 import org.wildfly.security.auth.server.RealmIdentity;
 import org.wildfly.security.auth.server.RealmUnavailableException;
 import org.wildfly.security.auth.server.SecurityRealm;
@@ -30,7 +29,6 @@ import org.wildfly.security.authz.Attributes;
 import org.wildfly.security.authz.AuthorizationIdentity;
 import org.wildfly.security.credential.Credential;
 import org.wildfly.security.evidence.BearerTokenEvidence;
-import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.Evidence;
 
 import java.security.Principal;
@@ -106,20 +104,12 @@ public final class TokenSecurityRealm implements SecurityRealm {
         return BearerTokenEvidence.class.equals(evidenceType);
     }
 
-    private boolean isEllipticCurveEvidence(Evidence evidence) {
-        return evidence != null && isEllipticCurveEvidence(evidence.getClass());
-    }
-
-    private boolean isEllipticCurveEvidence(Class<?> evidenceType) {
-        return EllipticCurveTokenEvidence.class.equals(evidenceType);
-    }
-
     /**
-     * Bearer tokens are supported by every validator, as before; elliptic curve token evidence only by a
-     * {@link JwtValidator}, the only validator able to verify it.
+     * All token evidence is {@link BearerTokenEvidence}; the token's {@code alg} header (RS* or ES*)
+     * selects the verification path inside the validator.
      */
     private boolean isSupportedEvidence(Class<? extends Evidence> evidenceType) {
-        return isBearerTokenEvidence(evidenceType) || (isEllipticCurveEvidence(evidenceType) && strategy instanceof JwtValidator);
+        return isBearerTokenEvidence(evidenceType);
     }
 
     /**
@@ -223,18 +213,12 @@ public final class TokenSecurityRealm implements SecurityRealm {
         }
 
         private Attributes validateToken(Evidence evidence) throws RealmUnavailableException {
-            if (!isBearerTokenEvidence(evidence) && !isEllipticCurveEvidence(evidence)) {
+            if (!isBearerTokenEvidence(evidence)) {
                 return null;
             }
 
             try {
-                if (isBearerTokenEvidence(evidence)) {
-                    setClaims(strategy.validate(BearerTokenEvidence.class.cast(evidence)));
-                } else if (strategy instanceof JwtValidator) {
-                    setClaims(((JwtValidator) strategy).validate(evidence));
-                } else {
-                    return null;
-                }
+                setClaims(strategy.validate(BearerTokenEvidence.class.cast(evidence)));
                 return this.claims;
             } catch (RealmUnavailableException rue) {
                 throw rue;

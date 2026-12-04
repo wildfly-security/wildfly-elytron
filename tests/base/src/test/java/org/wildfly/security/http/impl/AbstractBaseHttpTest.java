@@ -70,7 +70,6 @@ import org.wildfly.security.credential.BearerTokenCredential;
 import org.wildfly.security.credential.Credential;
 import org.wildfly.security.credential.PasswordCredential;
 import org.wildfly.security.evidence.BearerTokenEvidence;
-import org.wildfly.security.evidence.EllipticCurveTokenEvidence;
 import org.wildfly.security.evidence.PasswordGuessEvidence;
 import org.wildfly.security.evidence.X509PeerCertificateChainEvidence;
 import org.wildfly.security.http.HttpAuthenticationException;
@@ -574,9 +573,6 @@ public class AbstractBaseHttpTest {
                         X509PeerCertificateChainEvidence evidence = (X509PeerCertificateChainEvidence) ((EvidenceVerifyCallback) callback).getEvidence();
                         evidence.setDecodedPrincipal(evidence.getFirstCertificate().getIssuerX500Principal());
                         ((EvidenceVerifyCallback) callback).setVerified("CN=Duk3,OU=T3st,O=W0nd3rl4nd,C=US".equals(evidence.getFirstCertificate().getIssuerX500Principal().getName()));
-                    } else if (((EvidenceVerifyCallback) callback).getEvidence() instanceof EllipticCurveTokenEvidence) {
-                        EllipticCurveTokenEvidence evidence = (EllipticCurveTokenEvidence) ((EvidenceVerifyCallback) callback).getEvidence();
-                        ((EvidenceVerifyCallback) callback).setVerified(Objects.equals(token, evidence.getToken()));
                     }
                 } else if (callback instanceof AuthenticationCompleteCallback) {
                     // NO-OP
