@@ -348,7 +348,7 @@ public class JwtValidator implements TokenValidator {
      */
     private byte[] convertP1363ToDER(byte[] p1363Sig) throws IOException {
         if (p1363Sig.length % 2 != 0) {
-            throw new IllegalArgumentException("Invalid P1363 signature length.");
+            throw log.invalidP1363SignatureLength();
         }
 
         int halfLength = p1363Sig.length / 2;
@@ -721,11 +721,11 @@ public class JwtValidator implements TokenValidator {
             try {
                 URI uri = new URI(jkuFallbackUrl);
                 if (!"https".equalsIgnoreCase(uri.getScheme())) {
-                    throw new IllegalArgumentException("jku fallback URL must use HTTPS, got: " + uri.getScheme());
+                    throw log.jkuFallbackUrlMustUseHttps(uri.getScheme());
                 }
                 this.jkuFallbackUrl = uri.toURL();
             } catch (URISyntaxException | MalformedURLException | IllegalArgumentException e) {
-                throw new IllegalArgumentException("Invalid jku fallback URL: " + jkuFallbackUrl, e);
+                throw log.invalidJkuFallbackUrl(jkuFallbackUrl, e);
             }
             return this;
         }
@@ -746,11 +746,11 @@ public class JwtValidator implements TokenValidator {
             try {
                 URI uri = new URI(publicKeyUrl);
                 if (!"https".equalsIgnoreCase(uri.getScheme())) {
-                    throw new IllegalArgumentException("public key URL must use HTTPS, got: " + uri.getScheme());
+                    throw log.publicKeyUrlMustUseHttps(uri.getScheme());
                 }
                 this.publicKeyUrl = uri.toURL();
             } catch (URISyntaxException | MalformedURLException | IllegalArgumentException e) {
-                throw new IllegalArgumentException("Invalid public key URL: " + publicKeyUrl, e);
+                throw log.invalidPublicKeyUrl(publicKeyUrl, e);
             }
             return this;
         }

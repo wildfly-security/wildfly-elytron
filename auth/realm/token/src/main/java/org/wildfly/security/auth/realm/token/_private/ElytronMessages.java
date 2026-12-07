@@ -21,6 +21,8 @@ package org.wildfly.security.auth.realm.token._private;
 import static org.jboss.logging.Logger.Level.TRACE;
 import static org.jboss.logging.Logger.Level.WARN;
 
+import java.net.URL;
+
 import org.jboss.logging.BasicLogger;
 import org.jboss.logging.Logger;
 import org.jboss.logging.annotations.Cause;
@@ -30,6 +32,7 @@ import org.jboss.logging.annotations.MessageLogger;
 import org.jboss.logging.annotations.ValidIdRange;
 import org.jboss.logging.annotations.ValidIdRanges;
 import org.wildfly.security.auth.server.RealmUnavailableException;
+import org.wildfly.security.jose.jwks.JwksException;
 
 /**
  * Log messages and exceptions for Elytron.
@@ -40,7 +43,7 @@ import org.wildfly.security.auth.server.RealmUnavailableException;
 @MessageLogger(projectCode = "ELY", length = 5)
 @ValidIdRanges({
     @ValidIdRange(min = 1104, max = 1180),
-    @ValidIdRange(min = 1181, max = 1190)
+    @ValidIdRange(min = 1181, max = 1200)
 })
 public interface ElytronMessages extends BasicLogger {
 
@@ -105,5 +108,44 @@ public interface ElytronMessages extends BasicLogger {
 
     @Message(id = 1187, value = "Unable to validate signature. [%s]")
     IllegalArgumentException unableToValidateSignature(String msg);
+
+    @Message(id = 1188, value = "Failed to open connection to %s")
+    JwksException jwksFailedToOpenConnection(URL url, @Cause Throwable cause);
+
+    @Message(id = 1189, value = "JWKS endpoint must use HTTPS: %s")
+    JwksException jwksEndpointMustUseHttps(URL url);
+
+    @Message(id = 1190, value = "Endpoint returned HTTP %d for %s")
+    JwksException jwksEndpointReturnedHttpStatus(int status, URL url);
+
+    @Message(id = 1191, value = "Failed to fetch JWKS from %s")
+    JwksException jwksFetchFailed(URL url, @Cause Throwable cause);
+
+    @Message(id = 1192, value = "Response from %s exceeded the maximum allowed size of %d bytes")
+    JwksException jwksResponseExceededMaxSize(URL url, long maxResponseSizeBytes);
+
+    @Message(id = 1193, value = "Malformed PEM content")
+    JwksException malformedPemContent(@Cause Throwable cause);
+
+    @Message(id = 1194, value = "Malformed JWKS content")
+    JwksException malformedJwksContent(@Cause Throwable cause);
+
+    @Message(id = 1195, value = "Malformed JWKS content: no \"keys\" array")
+    JwksException malformedJwksContentNoKeysArray();
+
+    @Message(id = 1196, value = "Invalid P1363 signature length.")
+    IllegalArgumentException invalidP1363SignatureLength();
+
+    @Message(id = 1197, value = "jku fallback URL must use HTTPS, got: %s")
+    IllegalArgumentException jkuFallbackUrlMustUseHttps(String scheme);
+
+    @Message(id = 1198, value = "Invalid jku fallback URL: %s")
+    IllegalArgumentException invalidJkuFallbackUrl(String jkuFallbackUrl, @Cause Throwable cause);
+
+    @Message(id = 1199, value = "public key URL must use HTTPS, got: %s")
+    IllegalArgumentException publicKeyUrlMustUseHttps(String scheme);
+
+    @Message(id = 1200, value = "Invalid public key URL: %s")
+    IllegalArgumentException invalidPublicKeyUrl(String publicKeyUrl, @Cause Throwable cause);
 }
 

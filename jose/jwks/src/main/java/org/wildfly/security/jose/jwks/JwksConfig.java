@@ -55,10 +55,10 @@ public final class JwksConfig {
             try {
                 jwks = JsonSerialization.readValue(rawBytes, JsonWebKeySet.class);
             } catch (RuntimeException e) {
-                throw new JwksException("Malformed JWKS content", e);
+                throw log.malformedJwksContent(e);
             }
             if (jwks == null || jwks.getKeys() == null) {
-                throw new JwksException("Malformed JWKS content: no \"keys\" array");
+                throw log.malformedJwksContentNoKeysArray();
             }
             Map<String, PublicKey> result = new HashMap<>();
             for (JWK jwk : jwks.getKeys()) {

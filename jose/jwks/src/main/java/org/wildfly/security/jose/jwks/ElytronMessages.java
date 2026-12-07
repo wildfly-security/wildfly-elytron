@@ -55,4 +55,10 @@ interface ElytronMessages extends BasicLogger {
     @Message(id = 29004, value = "Ignoring JWK with kid '%s' that cannot be used")
     void jwkIgnored(String kid, @Cause Throwable cause);
 
+    @Message(id = 29005, value = "Malformed JWKS content")
+    JwksException malformedJwksContent(@Cause Throwable cause);
+
+    @Message(id = 29006, value = "Malformed JWKS content: no \"keys\" array")
+    JwksException malformedJwksContentNoKeysArray();
+
 }

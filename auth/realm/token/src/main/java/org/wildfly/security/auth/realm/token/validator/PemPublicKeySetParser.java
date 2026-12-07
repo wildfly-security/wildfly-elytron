@@ -5,6 +5,8 @@
 
 package org.wildfly.security.auth.realm.token.validator;
 
+import static org.wildfly.security.auth.realm.token._private.ElytronMessages.log;
+
 import java.security.PublicKey;
 import java.util.Collections;
 import java.util.Iterator;
@@ -48,7 +50,7 @@ final class PemPublicKeySetParser implements JwksKeySetParser {
             }
             publicKey = pemEntries.next().tryCast(PublicKey.class);
         } catch (RuntimeException e) {
-            throw new JwksException("Malformed PEM content", e);
+            throw log.malformedPemContent(e);
         }
 
         if (publicKey == null) {

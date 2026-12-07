@@ -5,6 +5,8 @@
 
 package org.wildfly.security.auth.realm.token.validator;
 
+import static org.wildfly.security.auth.realm.token._private.ElytronMessages.log;
+
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -58,10 +60,10 @@ class JdkJwksFetcher implements JwksFetcher {
         try {
             connection = url.openConnection();
         } catch (IOException e) {
-            throw new JwksException("Failed to open connection to " + url, e);
+            throw log.jwksFailedToOpenConnection(url, e);
         }
         if (!(connection instanceof HttpsURLConnection)) {
-            throw new JwksException("JWKS endpoint must use HTTPS: " + url);
+            throw log.jwksEndpointMustUseHttps(url);
         }
         HttpsURLConnection httpsConn = (HttpsURLConnection) connection;
         httpsConn.setSSLSocketFactory(sslContext.getSocketFactory());
@@ -73,13 +75,13 @@ class JdkJwksFetcher implements JwksFetcher {
             httpsConn.connect();
             int status = httpsConn.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) {
-                throw new JwksException("Endpoint returned HTTP " + status + " for " + url);
+                throw log.jwksEndpointReturnedHttpStatus(status, url);
             }
             try (InputStream in = httpsConn.getInputStream()) {
                 return readBounded(in, url, maxResponseSizeBytes);
             }
         } catch (IOException e) {
-            throw new JwksException("Failed to fetch JWKS from " + url, e);
+            throw log.jwksFetchFailed(url, e);
         } finally {
             httpsConn.disconnect();
         }
@@ -93,7 +95,7 @@ class JdkJwksFetcher implements JwksFetcher {
         while ((bytesRead = in.read(chunk)) != -1) {
             total += bytesRead;
             if (total > maxResponseSizeBytes) {
-                throw new JwksException("Response from " + url + " exceeded the maximum allowed size of " + maxResponseSizeBytes + " bytes");
+                throw log.jwksResponseExceededMaxSize(url, maxResponseSizeBytes);
             }
             buffer.write(chunk, 0, bytesRead);
         }

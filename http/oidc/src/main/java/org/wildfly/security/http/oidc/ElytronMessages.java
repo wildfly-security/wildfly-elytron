@@ -24,6 +24,7 @@ import static org.jboss.logging.Logger.Level.ERROR;
 import static org.jboss.logging.Logger.Level.WARN;
 
 import java.io.IOException;
+import java.net.URL;
 
 import org.jboss.logging.BasicLogger;
 import org.jboss.logging.Logger;
@@ -33,6 +34,7 @@ import org.jboss.logging.annotations.Message;
 import org.jboss.logging.annotations.MessageLogger;
 import org.jboss.logging.annotations.ValidIdRange;
 import org.jboss.logging.annotations.ValidIdRanges;
+import org.wildfly.security.jose.jwks.JwksException;
 
 /**
  * Log messages and exceptions for Elytron.
@@ -339,5 +341,17 @@ interface ElytronMessages extends BasicLogger {
     @LogMessage(level = WARN)
     @Message(id = 23090, value = "Invalid JWKS URL: '%s'")
     void invalidJwksUrl(String url);
+
+    @Message(id = 23091, value = "JWKS endpoint returned HTTP %d for %s")
+    JwksException jwksEndpointReturnedHttpStatus(int status, URL url);
+
+    @Message(id = 23092, value = "Empty response body from JWKS endpoint %s")
+    JwksException jwksEmptyResponseBody(URL url);
+
+    @Message(id = 23093, value = "Failed to fetch JWKS from %s")
+    JwksException jwksFetchFailed(URL url, @Cause Throwable cause);
+
+    @Message(id = 23094, value = "Response from %s exceeded the maximum allowed size of %d bytes")
+    JwksException jwksResponseExceededMaxSize(URL url, long maxResponseSizeBytes);
 }
 

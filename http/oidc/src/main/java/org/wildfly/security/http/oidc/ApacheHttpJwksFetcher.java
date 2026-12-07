@@ -5,6 +5,8 @@
 
 package org.wildfly.security.http.oidc;
 
+import static org.wildfly.security.http.oidc.ElytronMessages.log;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -58,15 +60,15 @@ class ApacheHttpJwksFetcher implements JwksFetcher {
             int status = response.getStatusLine().getStatusCode();
             if (status != 200) {
                 EntityUtils.consumeQuietly(response.getEntity());
-                throw new JwksException("JWKS endpoint returned HTTP " + status + " for " + url);
+                throw log.jwksEndpointReturnedHttpStatus(status, url);
             }
             HttpEntity entity = response.getEntity();
             if (entity == null) {
-                throw new JwksException("Empty response body from JWKS endpoint " + url);
+                throw log.jwksEmptyResponseBody(url);
             }
             return readBounded(entity, url, maxResponseSizeBytes);
         } catch (IOException e) {
-            throw new JwksException("Failed to fetch JWKS from " + url, e);
+            throw log.jwksFetchFailed(url, e);
         } finally {
             request.releaseConnection();
         }
@@ -81,7 +83,7 @@ class ApacheHttpJwksFetcher implements JwksFetcher {
             while ((bytesRead = in.read(chunk)) != -1) {
                 total += bytesRead;
                 if (total > maxResponseSizeBytes) {
-                    throw new JwksException("Response from " + url + " exceeded the maximum allowed size of " + maxResponseSizeBytes + " bytes");
+                    throw log.jwksResponseExceededMaxSize(url, maxResponseSizeBytes);
                 }
                 buffer.write(chunk, 0, bytesRead);
             }
