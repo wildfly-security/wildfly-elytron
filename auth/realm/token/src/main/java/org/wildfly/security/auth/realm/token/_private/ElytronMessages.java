@@ -98,16 +98,16 @@ public interface ElytronMessages extends BasicLogger {
     void retryingVerificationWithForcedKeyRefresh();
 
     @Message(id = 1184, value = "Error creating encodeDER. [%s]")
-    IllegalArgumentException errorCreatingEncodeDER(String msg);
+    IllegalArgumentException errorCreatingEncodeDER(String msg, @Cause Throwable cause);
 
     @Message(id = 1185, value = "Signature class does not support signature algorithm [%s]")
-    IllegalArgumentException unknownSignatureAlgorithm(String algorithm);
+    IllegalArgumentException unknownSignatureAlgorithm(String algorithm, @Cause Throwable cause);
 
     @Message(id = 1186, value = "Invalid publicKey used in validation. [%s]")
-    IllegalArgumentException invalidPublicKeyUsedInValidation(String msg);
+    IllegalArgumentException invalidPublicKeyUsedInValidation(String msg, @Cause Throwable cause);
 
     @Message(id = 1187, value = "Unable to validate signature. [%s]")
-    IllegalArgumentException unableToValidateSignature(String msg);
+    IllegalArgumentException unableToValidateSignature(String msg, @Cause Throwable cause);
 
     @Message(id = 1188, value = "Failed to open connection to %s")
     JwksException jwksFailedToOpenConnection(URL url, @Cause Throwable cause);

@@ -57,13 +57,10 @@ public final class BearerTokenEvidence extends CommonTokenEvidence {
             case "RS512":
                 return "SHA512withRSA";
             case "ES256":
-            case "ECDSA-SHA256":
                 return "SHA256withECDSA";
             case "ES384":
-            case "ECDSA-SHA384":
                 return "SHA384withECDSA";
             case "ES512":
-            case "ECDSA-SHA512":
                 return "SHA512withECDSA";
             default:
                 return null;

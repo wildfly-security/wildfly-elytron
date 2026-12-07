@@ -119,12 +119,12 @@ public class JwtValidator implements TokenValidator {
     }
 
     /**
-     * Process an RSA or EC (Ellipitic Curve) based JWT token.
+     * Process an RSA or EC (Elliptic Curve) based JWT token.
      * @param evidence
      * @return claims as Attributes
      * @throws RealmUnavailableException
      */
-    public Attributes validate(Evidence evidence) throws RealmUnavailableException {
+    private Attributes validate(Evidence evidence) throws RealmUnavailableException {
         checkNotNullParam("evidence", evidence);
         if (!(evidence instanceof CommonTokenEvidence)) {
             return null;
@@ -291,23 +291,23 @@ public class JwtValidator implements TokenValidator {
             verifier.update(signedDataBytes);
 
             // Perform the verification
-            boolean verfiedSig = verifier.verify(derSignature);
-            log.debug("Signature verifcation is: " + verfiedSig);
-            return verfiedSig;
+            boolean verifiedSig = verifier.verify(derSignature);
+            log.debug("Signature verification is: " + verifiedSig);
+            return verifiedSig;
 
         } catch (IOException e) {
-            throw log.errorCreatingEncodeDER(e.getMessage());
+            throw log.errorCreatingEncodeDER(e.getMessage(), e);
         } catch (NoSuchAlgorithmException ee) {
-            throw log.unknownSignatureAlgorithm(headerAlg);
+            throw log.unknownSignatureAlgorithm(headerAlg, ee);
         } catch (InvalidKeyException eee) {
             if (retryOnVerificationFailure && !forceKeyRefresh) {
                 // after a key rotation the cached key may be of another type: let the forced-refresh retry run
                 log.debugf("Public key cannot verify this signature, retrying with a refreshed key. [%s]", eee.getMessage());
                 return false;
             }
-            throw log.invalidPublicKeyUsedInValidation(eee.getMessage());
+            throw log.invalidPublicKeyUsedInValidation(eee.getMessage(), eee);
         } catch (SignatureException eeee) {
-            throw log.unableToValidateSignature(eeee.getMessage());
+            throw log.unableToValidateSignature(eeee.getMessage(), eeee);
         } catch (Exception cause) {
             throw log.tokenRealmJwtSignatureCheckFailed(cause);
         }
