@@ -570,3 +570,35 @@ jobs:
           fi
           
           echo "✅ All test permutations passed"
+
+  # Verifies the stability-level build used for the product. See STABILITY.md.
+  build-and-test-default-stability:
+    name: Build and Test - DEFAULT stability level
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+          cache: 'maven'
+
+      # Update hosts file for networking tests
+      - name: Update hosts file
+        shell: bash
+        run: |
+          cat /etc/hosts
+          sudo bash -c "echo '127.0.0.1   localhost localhost.localdomain localhost4 localhost4.localdomain4' > /etc/hosts"
+          sudo bash -c "echo '::1         localhost localhost.localdomain localhost6 localhost6.localdomain6' >> /etc/hosts"
+          sudo sysctl -w fs.file-max=2097152
+
+      - name: Build and test with -Dstability.level=DEFAULT
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          mvn -version
+          mvn clean install -Dstability.level=DEFAULT -B -V
