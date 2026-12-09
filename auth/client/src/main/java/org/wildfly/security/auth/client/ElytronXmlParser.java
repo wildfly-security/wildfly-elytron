@@ -155,7 +155,10 @@ public final class ElytronXmlParser {
         VERSION_1_5("urn:elytron:client:1.5", VERSION_1_4),
         VERSION_1_6("urn:elytron:client:1.6", VERSION_1_5),
         VERSION_1_7("urn:elytron:client:1.7", VERSION_1_6),
-        VERSION_1_8_PREVIEW("urn:elytron:client:preview:1.8", VERSION_1_7);
+        // stability:preview begin
+        VERSION_1_8_PREVIEW("urn:elytron:client:preview:1.8", VERSION_1_7),
+        // stability:preview end
+        ;
 
         final String namespace;
 
@@ -538,6 +541,7 @@ public final class ElytronXmlParser {
                         parseCertificateRevocationLists(reader, trustManagerBuilder, xmlVersion);
                         break;
                     }
+                    // stability:preview begin
                     case "accept-ocsp-stapling": {
                         if (isSet(foundBits, 10)) throw reader.unexpectedElement();
                         foundBits = setBit(foundBits, 10);
@@ -545,6 +549,7 @@ public final class ElytronXmlParser {
                         acceptOcspStapling = parseOcspStaplingType(reader, trustManagerBuilder, keyStoresMap);
                         break;
                     }
+                    // stability:preview end
                     default: throw reader.unexpectedElement();
                 }
             } else if (tag != END_ELEMENT) {
@@ -795,7 +800,9 @@ public final class ElytronXmlParser {
                 revocationBuilder.setOnlyEndEntity(onlyLeafCert);
                 revocationBuilder.setSoftFail(softFail);
                 revocationBuilder.setMaxCertPath(maxCertPath);
+                // stability:preview begin
                 revocationBuilder.setAcceptOCSPStapling(ocspStapling);
+                // stability:preview end
 
                 if (crl && ocsp) {
                     revocationBuilder.setPreferCrls(preferCrls);
@@ -822,7 +829,9 @@ public final class ElytronXmlParser {
                 revocationBuilder.setOnlyEndEntity(onlyLeafCert);
                 revocationBuilder.setSoftFail(staplingSoftFail);
                 revocationBuilder.setMaxCertPath(maxCertPath);
+                // stability:preview begin
                 revocationBuilder.setAcceptOCSPStapling(true);
+                // stability:preview end
                 if (staplingResponderCertAlias != null) {
                     KeyStore responderStore = staplingResponderStoreSupplier != null ? staplingResponderStoreSupplier.get() : trustStore;
                     X509Certificate responderCert = (X509Certificate) responderStore.getCertificate(staplingResponderCertAlias);

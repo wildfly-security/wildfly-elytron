@@ -359,6 +359,7 @@ public class X509RevocationTrustManager extends X509ExtendedTrustManager {
             return this;
         }
 
+        // stability:preview begin
         /**
          * Set whether a stapled OCSP response from the TLS session may be consumed for revocation
          * checking. Default false: the Socket/SSLEngine-aware {@code check*Trusted} overloads then
@@ -373,6 +374,7 @@ public class X509RevocationTrustManager extends X509ExtendedTrustManager {
             this.acceptOCSPStapling = acceptOCSPStapling;
             return this;
         }
+        // stability:preview end
 
         public X509RevocationTrustManager build() {
             checkNotNullParam("trustStore", trustStore);
