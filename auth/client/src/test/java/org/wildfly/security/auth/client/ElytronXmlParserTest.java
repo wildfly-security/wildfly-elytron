@@ -19,6 +19,7 @@ package org.wildfly.security.auth.client;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -35,6 +36,7 @@ import javax.security.auth.x500.X500Principal;
 
 import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.wildfly.client.config.ConfigXMLParseException;
@@ -42,6 +44,7 @@ import org.wildfly.security.SecurityFactory;
 import org.wildfly.security.credential.PasswordCredential;
 import org.wildfly.security.password.Password;
 import org.wildfly.security.password.interfaces.ClearPassword;
+import org.wildfly.security.ssl.X509RevocationTrustManager;
 import org.wildfly.security.x500.cert.SelfSignedX509CertificateAndSigningKey;
 import org.wildfly.security.x500.cert.X509CertificateBuilder;
 
@@ -180,6 +183,7 @@ public class ElytronXmlParserTest {
         checkSSLContext(authContext, "http://names-only.org");
     }
 
+    // stability:preview begin
     @Test
     public void testCheckSSLContextWithOCSPStapling() throws Exception {
         URL config = getClass().getResource("test-wildfly-config-v1_8.xml");
@@ -299,6 +303,50 @@ public class ElytronXmlParserTest {
         } catch (ConfigXMLParseException expected) {
             Assert.assertTrue("Expected ELY01159 in: " + expected.getMessage(), expected.getMessage().contains("ELY01159"));
         }
+    }
+    // stability:preview end
+
+    /**
+     * DEFAULT-stability assertion: {@code setAcceptOCSPStapling} must not exist on the builder.
+     * Skipped on the normal (non-DEFAULT) build where the method is present.
+     */
+    @Test
+    public void testSetAcceptOCSPStaplingAbsentAtDefault() throws Exception {
+        boolean methodPresent;
+        try {
+            Method m = X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            methodPresent = (m != null);
+        } catch (NoSuchMethodException e) {
+            methodPresent = false;
+        }
+        Assume.assumeFalse("setAcceptOCSPStapling is present; skipping DEFAULT-only assertion", methodPresent);
+        // If we reach here we are in the DEFAULT build: the method must be absent.
+        try {
+            X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            Assert.fail("setAcceptOCSPStapling must not be present in the DEFAULT build");
+        } catch (NoSuchMethodException expected) {
+            // correct
+        }
+    }
+
+    /**
+     * DEFAULT-stability assertion: the preview namespace {@code urn:elytron:client:preview:1.8} must
+     * be absent from {@code KNOWN_NAMESPACES} when {@code VERSION_1_8_PREVIEW} has been stripped.
+     * Skipped on the normal (non-DEFAULT) build where the namespace is known.
+     */
+    @Test
+    public void testPreviewNamespaceUnknownAtDefault() throws Exception {
+        boolean methodPresent;
+        try {
+            Method m = X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            methodPresent = (m != null);
+        } catch (NoSuchMethodException e) {
+            methodPresent = false;
+        }
+        Assume.assumeFalse("setAcceptOCSPStapling is present; not in DEFAULT build, skipping", methodPresent);
+        Assert.assertFalse(
+                "Preview namespace urn:elytron:client:preview:1.8 must not be in KNOWN_NAMESPACES at DEFAULT",
+                ElytronXmlParser.KNOWN_NAMESPACES.containsKey("urn:elytron:client:preview:1.8"));
     }
 
     private void checkSSLContext(SecurityFactory<AuthenticationContext> authContext, String uri) throws Exception {

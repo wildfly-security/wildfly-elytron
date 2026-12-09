@@ -76,6 +76,7 @@ import org.junit.Test;
 import org.wildfly.common.Assert;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.AuthenticationContextConfigurationClient;
+import org.wildfly.security.auth.client.ElytronXmlParser;
 import org.wildfly.security.auth.realm.KeyStoreBackedSecurityRealm;
 import org.wildfly.security.auth.server.SecurityDomain;
 import org.wildfly.security.auth.server.SecurityIdentity;
@@ -853,6 +854,7 @@ public class SSLAuthenticationTest {
         }
     }
 
+    // stability:preview begin
     @Test
     public void testOcspStaplingGood() throws Throwable {
         DefinedCAIdentity ca = caGenerationTool.getDefinedCAIdentity(Identity.CA);
@@ -863,7 +865,7 @@ public class SSLAuthenticationTest {
                 .setTrustManager(ca.createTrustManager())
                 .setNeedClientAuth(true), true);
 
-        performConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-good.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood",
+        performStaplingConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-good.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood",
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=Ladybird", false);
     }
 
@@ -877,7 +879,7 @@ public class SSLAuthenticationTest {
                 .setTrustManager(ca.createTrustManager())
                 .setNeedClientAuth(true), true);
 
-        performConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-revoked.org", false, "OU=Elytron, O=Elytron, C=UK, ST=Elytron, CN=ocspCheckedServerRevoked",
+        performStaplingConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-revoked.org", false, "OU=Elytron, O=Elytron, C=UK, ST=Elytron, CN=ocspCheckedServerRevoked",
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=Ladybird", false);
     }
 
@@ -891,7 +893,7 @@ public class SSLAuthenticationTest {
                 .setTrustManager(ca.createTrustManager())
                 .setNeedClientAuth(true), true);
 
-        performConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-unknown.org", false, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerUnknown",
+        performStaplingConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-unknown.org", false, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerUnknown",
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=Ladybird", false);
     }
 
@@ -905,7 +907,7 @@ public class SSLAuthenticationTest {
                 .setTrustManager(ca.createTrustManager())
                 .setNeedClientAuth(true), true);
 
-        performConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-unknown-soft-fail.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerUnknown",
+        performStaplingConnectionTest(serverContext, "protocol://test-two-way-ocsp-stapling-unknown-soft-fail.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerUnknown",
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=Ladybird", false);
     }
 
@@ -917,7 +919,7 @@ public class SSLAuthenticationTest {
                 .setSecurityDomain(getKeyStoreBackedSecurityDomain(caGenerationTool.getBeetlesKeyStore()))
                 .setKeyManager(ocspStaplingGood.createKeyManager()), true);
 
-        performConnectionTest(serverContext, "protocol://test-one-way-ocsp-stapling-good.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood",
+        performStaplingConnectionTest(serverContext, "protocol://test-one-way-ocsp-stapling-good.org", true, "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood",
                 null, true);
     }
 
@@ -941,7 +943,7 @@ public class SSLAuthenticationTest {
         }
         System.setProperty("wildfly.elytron.test.ocsp.staple.proof.port", String.valueOf(deadOcspPort));
         try {
-            performConnectionTest(serverContext, "protocol://test-xml-ocsp-stapling-good-proven.org", true,
+            performStaplingConnectionTest(serverContext, "protocol://test-xml-ocsp-stapling-good-proven.org", true,
                     "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood", null, true);
         } finally {
             System.clearProperty("wildfly.elytron.test.ocsp.staple.proof.port");
@@ -966,7 +968,7 @@ public class SSLAuthenticationTest {
         }
         System.setProperty("wildfly.elytron.test.ocsp.staple.proof.port", String.valueOf(deadOcspPort));
         try {
-            performConnectionTest(serverContext, "protocol://test-xml-ocsp-stapling-good-no-accept.org", false,
+            performStaplingConnectionTest(serverContext, "protocol://test-xml-ocsp-stapling-good-no-accept.org", false,
                     null, null, true);
         } finally {
             System.clearProperty("wildfly.elytron.test.ocsp.staple.proof.port");
@@ -1016,7 +1018,7 @@ public class SSLAuthenticationTest {
                 .setKeyManager(goodIdentity.createKeyManager())
                 .build().create();
 
-        performConnectionTest(serverContext, "protocol://" + host, true,
+        performStaplingConnectionTest(serverContext, "protocol://" + host, true,
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedGood", null, true);
     }
 
@@ -1078,7 +1080,7 @@ public class SSLAuthenticationTest {
         SSLContext serverContext = createServerSSLContext(new SSLContextBuilder()
                 .setKeyManager(ocspStaplingGood.createKeyManager()), false);
 
-        performConnectionTest(serverContext, "protocol://test-one-way-ocsp-stapling-good.org", true,
+        performStaplingConnectionTest(serverContext, "protocol://test-one-way-ocsp-stapling-good.org", true,
                 "OU=Elytron,O=Elytron,C=UK,ST=Elytron,CN=ocspCheckedServerGood", null, true);
     }
 
@@ -1158,6 +1160,7 @@ public class SSLAuthenticationTest {
             }
         }
     }
+    // stability:preview end
 
 
     @Test
@@ -1191,10 +1194,24 @@ public class SSLAuthenticationTest {
     }
 
     private void performConnectionTest(SSLContext serverContext, String clientUri, boolean expectValid, String expectedServerPrincipal, String expectedClientPrincipal, boolean oneWay) throws Throwable {
-        System.setProperty("wildfly.config.url", SSLAuthenticationTest.class.getResource("ssl-authentication-config.xml").toExternalForm());
+        performConnectionTest("ssl-authentication-config.xml", serverContext, clientUri, expectValid, expectedServerPrincipal, expectedClientPrincipal, oneWay);
+    }
+
+    // stability:preview begin
+    /**
+     * As {@code performConnectionTest} but using the configuration that contains the preview OCSP stapling elements.
+     */
+    private void performStaplingConnectionTest(SSLContext serverContext, String clientUri, boolean expectValid, String expectedServerPrincipal, String expectedClientPrincipal, boolean oneWay) throws Throwable {
+        performConnectionTest("ssl-authentication-preview-stapling-config.xml", serverContext, clientUri, expectValid, expectedServerPrincipal, expectedClientPrincipal, oneWay);
+    }
+    // stability:preview end
+
+    private void performConnectionTest(String configFile, SSLContext serverContext, String clientUri, boolean expectValid, String expectedServerPrincipal, String expectedClientPrincipal, boolean oneWay) throws Throwable {
         AccessController.doPrivileged((PrivilegedAction<Integer>) () -> Security.insertProviderAt(WildFlyElytronPasswordProvider.getInstance(), 1));
 
-        AuthenticationContext context = AuthenticationContext.getContextManager().get();
+        // The global default AuthenticationContext is parsed once per JVM, so with more than one configuration file
+        // the file must be parsed explicitly rather than relying on the wildfly.config.url system property.
+        AuthenticationContext context = ElytronXmlParser.parseAuthenticationClientConfiguration(SSLAuthenticationTest.class.getResource(configFile).toURI()).create();
         AuthenticationContextConfigurationClient contextConfigurationClient = AccessController.doPrivileged(AuthenticationContextConfigurationClient.ACTION);
         SSLContext clientContext = contextConfigurationClient.getSSLContext(URI.create(clientUri), context);
 
@@ -1212,7 +1229,6 @@ public class SSLAuthenticationTest {
                 //expected
             }
         } finally {
-            System.clearProperty("wildfly.config.url");
             Security.removeProvider(WildFlyElytronPasswordProvider.getInstance().getName());
         }
     }
