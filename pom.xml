@@ -29,7 +29,7 @@
 
     <groupId>org.wildfly.security</groupId>
     <artifactId>wildfly-elytron-parent</artifactId>
-    <version>2.10.0.CR2-SNAPSHOT</version>
+    <version>2.10.0.CR3-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>WildFly Elytron Parent</name>
@@ -573,6 +573,12 @@
             <dependency>
                 <groupId>org.wildfly.security</groupId>
                 <artifactId>wildfly-elytron-jose-jwk</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.wildfly.security</groupId>
+                <artifactId>wildfly-elytron-jose-jwks</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
@@ -1627,6 +1633,7 @@
                                 ${project.basedir}/http/oidc/${stability.main.sources}/;
                                 ${project.basedir}/http/util/${stability.main.sources}/;
                                 ${project.basedir}/jose/jwk/${stability.main.sources}/;
+                                ${project.basedir}/jose/jwks/${stability.main.sources}/;
                                 ${project.basedir}/jose/util/${stability.main.sources}/;
                                 ${project.basedir}/json-util/${stability.main.sources}/;
                                 ${project.basedir}/keystore/${stability.main.sources}/;
@@ -1921,6 +1928,7 @@
         <module>http/sso</module>
         <module>http/util</module>
         <module>jose/jwk</module>
+        <module>jose/jwks</module>
         <module>jose/util</module>
         <module>json-util</module>
         <module>keystore</module>
