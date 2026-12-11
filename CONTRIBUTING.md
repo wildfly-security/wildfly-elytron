@@ -108,6 +108,9 @@ Ensure that your changes are thoroughly tested before submitting a pull request.
 
 If applicable, provide instructions on how to run integration tests or any additional testing procedures.
 
+### Preview Features
+If your change adds public API or a schema for a feature below the `DEFAULT` stability level, mark it so that it is left out of the `-Dstability.level=DEFAULT` build. See [STABILITY.md](STABILITY.md).
+
 ### Pull Request Process
 When submitting a PR, please keep the following guidelines in mind:
 
