@@ -62,6 +62,10 @@
                 <file name="target/test-classes/pkcs12/greenjune.keystore" />
                 <key-store-clear-password password="Elytron"/>
             </key-store>
+            <key-store name="beetles" type="PKCS12" provider="SUN">
+                <file name="target/test-classes/pkcs12/beetles.keystore" />
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
         </key-stores>
         <ssl-contexts>
             <ssl-context name="one-way-ssl">
