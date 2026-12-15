@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  ~ JBoss, Home of Professional Open Source.
+  ~ Copyright 2017 Red Hat, Inc., and individual contributors
+  ~ as indicated by the @author tags.
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<!--
+  Configuration for the OCSP stapling tests of the SSLAuthenticationTest. This uses the preview namespace
+  and so is only loaded by tests that are removed from the DEFAULT stability level build.
+-->
+<configuration>
+    <authentication-client xmlns="urn:elytron:client:preview:1.8">
+        <key-stores>
+            <key-store name="ca" type="PKCS12" provider="SUN">
+                <file name="target/test-classes/pkcs12/ca.truststore"/>
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+            <key-store name="ladybird" type="PKCS12" provider="SUN">
+                <file name="target/test-classes/pkcs12/ladybird.keystore"/>
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+            <key-store name="beetles" type="PKCS12" provider="SUN">
+                <file name="target/test-classes/pkcs12/beetles.keystore" />
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+            <key-store name="ocsp-stapling-checked-good" type="pkcs12" provider="SUN">
+                <file name="target/test-classes/pkcs12/ocsp-stapling-checked-good.keystore"/>
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+            <key-store name="ocsp-stapling-checked-revoked" type="pkcs12" provider="SUN">
+                <file name="target/test-classes/pkcs12/ocsp-stapling-checked-revoked.keystore"/>
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+            <key-store name="ocsp-stapling-checked-unknown" type="pkcs12" provider="SUN">
+                <file name="target/test-classes/pkcs12/ocsp-stapling-checked-unknown.keystore"/>
+                <key-store-clear-password password="Elytron"/>
+            </key-store>
+        </key-stores>
+        <ssl-contexts>
+            <ssl-context name="one-way-ocsp-stapling-good-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ocsp-stapling-checked-good"/>
+                <accept-ocsp-stapling accept-ocsp="true" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="two-way-ocsp-stapling-good-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <key-store-ssl-certificate key-store-name="ladybird" alias="ladybird">
+                    <key-store-clear-password password="Elytron"/>
+                </key-store-ssl-certificate>
+                <trust-store key-store-name="ocsp-stapling-checked-good"/>
+                <accept-ocsp-stapling accept-ocsp="true" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="two-way-ocsp-stapling-revoked-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <key-store-ssl-certificate key-store-name="ladybird" alias="ladybird">
+                    <key-store-clear-password password="Elytron"/>
+                </key-store-ssl-certificate>
+                <trust-store key-store-name="ocsp-stapling-checked-revoked"/>
+                <accept-ocsp-stapling accept-ocsp="true" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="two-way-ocsp-stapling-unknown-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <key-store-ssl-certificate key-store-name="ladybird" alias="ladybird">
+                    <key-store-clear-password password="Elytron"/>
+                </key-store-ssl-certificate>
+                <trust-store key-store-name="ocsp-stapling-checked-unknown"/>
+                <accept-ocsp-stapling accept-ocsp="true" soft-fail="false" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="two-way-ocsp-stapling-unknown-soft-fail">
+                <providers>
+                    <global/>
+                </providers>
+                <key-store-ssl-certificate key-store-name="ladybird" alias="ladybird">
+                    <key-store-clear-password password="Elytron"/>
+                </key-store-ssl-certificate>
+                <trust-store key-store-name="ocsp-stapling-checked-unknown"/>
+                <accept-ocsp-stapling accept-ocsp="true" soft-fail="true" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-stapling-good-proven-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ocsp-stapling-checked-good"/>
+                <ocsp responder="http://localhost:${wildfly.elytron.test.ocsp.staple.proof.port}/ocsp" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+                <accept-ocsp-stapling accept-ocsp="true"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-stapling-good-no-accept-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ocsp-stapling-checked-good"/>
+                <ocsp responder="http://localhost:${wildfly.elytron.test.ocsp.staple.proof.port}/ocsp" responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-disabled-stapling-ocsp-first-false-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ca"/>
+                <ocsp responder-keystore="beetles" responder-certificate="ocspResponder"/>
+                <accept-ocsp-stapling accept-ocsp="false" responder-keystore="beetles" responder-certificate="ocspCheckedGood"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-disabled-stapling-ocsp-first-omitted-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ca"/>
+                <ocsp responder-keystore="beetles" responder-certificate="ocspResponder"/>
+                <accept-ocsp-stapling responder-keystore="beetles" responder-certificate="ocspCheckedGood"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-disabled-stapling-stapling-first-false-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ca"/>
+                <accept-ocsp-stapling accept-ocsp="false" responder-keystore="beetles" responder-certificate="ocspCheckedGood"/>
+                <ocsp responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+            <ssl-context name="one-way-xml-ocsp-disabled-stapling-stapling-first-omitted-ssl">
+                <providers>
+                    <global/>
+                </providers>
+                <trust-store key-store-name="ca"/>
+                <accept-ocsp-stapling responder-keystore="beetles" responder-certificate="ocspCheckedGood"/>
+                <ocsp responder-keystore="beetles" responder-certificate="ocspResponder"/>
+            </ssl-context>
+        </ssl-contexts>
+        <ssl-context-rules>
+            <rule use-ssl-context="two-way-ocsp-stapling-good-ssl">
+                <match-host name="test-two-way-ocsp-stapling-good.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-ocsp-stapling-good-ssl">
+                <match-host name="test-one-way-ocsp-stapling-good.org"/>
+            </rule>
+            <rule use-ssl-context="two-way-ocsp-stapling-revoked-ssl">
+                <match-host name="test-two-way-ocsp-stapling-revoked.org"/>
+            </rule>
+            <rule use-ssl-context="two-way-ocsp-stapling-unknown-ssl">
+                <match-host name="test-two-way-ocsp-stapling-unknown.org"/>
+            </rule>
+            <rule use-ssl-context="two-way-ocsp-stapling-unknown-soft-fail">
+                <match-host name="test-two-way-ocsp-stapling-unknown-soft-fail.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-stapling-good-proven-ssl">
+                <match-host name="test-xml-ocsp-stapling-good-proven.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-stapling-good-no-accept-ssl">
+                <match-host name="test-xml-ocsp-stapling-good-no-accept.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-disabled-stapling-ocsp-first-false-ssl">
+                <match-host name="test-xml-ocsp-disabled-stapling-ocsp-first-false.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-disabled-stapling-ocsp-first-omitted-ssl">
+                <match-host name="test-xml-ocsp-disabled-stapling-ocsp-first-omitted.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-disabled-stapling-stapling-first-false-ssl">
+                <match-host name="test-xml-ocsp-disabled-stapling-stapling-first-false.org"/>
+            </rule>
+            <rule use-ssl-context="one-way-xml-ocsp-disabled-stapling-stapling-first-omitted-ssl">
+                <match-host name="test-xml-ocsp-disabled-stapling-stapling-first-omitted.org"/>
+            </rule>
+        </ssl-context-rules>
+    </authentication-client>
+</configuration>

@@ -19,6 +19,7 @@ package org.wildfly.security.auth.client;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -35,6 +36,7 @@ import javax.security.auth.x500.X500Principal;
 
 import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.wildfly.client.config.ConfigXMLParseException;
@@ -42,6 +44,7 @@ import org.wildfly.security.SecurityFactory;
 import org.wildfly.security.credential.PasswordCredential;
 import org.wildfly.security.password.Password;
 import org.wildfly.security.password.interfaces.ClearPassword;
+import org.wildfly.security.ssl.X509RevocationTrustManager;
 import org.wildfly.security.x500.cert.SelfSignedX509CertificateAndSigningKey;
 import org.wildfly.security.x500.cert.X509CertificateBuilder;
 
@@ -110,6 +113,10 @@ public class ElytronXmlParserTest {
                 .setPublicKey(signedTestClientPublicKey)
                 .build();
         clientKeyStore.setKeyEntry("testclientsignedbyca", signedTestClientSigningKey, PASSWORD, new X509Certificate[]{signedTestClientCertificate, testAuthorityCertificate});
+
+        // Trusted certificate entry so the keystore can also serve as a trust-store with a trust anchor
+        // (required to build a revocation/OCSP-stapling trust manager, see checkSSLContextWithOCSPStapling).
+        clientKeyStore.setCertificateEntry("ca", testAuthorityCertificate);
     }
 
     @Test
@@ -174,6 +181,172 @@ public class ElytronXmlParserTest {
         checkSSLContext(authContext, "http://both.org");
         checkSSLContext(authContext, "http://selector-only.org");
         checkSSLContext(authContext, "http://names-only.org");
+    }
+
+    // stability:preview begin
+    @Test
+    public void testCheckSSLContextWithOCSPStapling() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8.xml");
+        SecurityFactory<AuthenticationContext> authContext = ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+        Assert.assertNotNull(authContext);
+        Assert.assertNotNull(authContext.create().getSslRules());
+
+        // Actually build the SSL contexts so the accept-ocsp-stapling trust-manager path is exercised
+        // (a non-null getSslRules() alone never invokes the SSLContext supplier).
+
+        // accept-ocsp-stapling without a responder certificate - the default use case.
+        checkSSLContext(authContext, "http://stapling-no-responder");
+
+        // accept-ocsp-stapling with an explicit responder certificate.
+        checkSSLContext(authContext, "http://stapling-responder");
+    }
+
+    /**
+     * ELY-434: accept-ocsp-stapling combined with a bare &lt;ocsp/&gt; (no competing soft-fail,
+     * responder-certificate or responder-keystore of its own) must parse and build.
+     */
+    @Test
+    public void testCheckSSLContextWithOCSPStaplingCombinedWithOcsp() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8.xml");
+        SecurityFactory<AuthenticationContext> authContext = ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+        checkSSLContext(authContext, "http://stapling-with-ocsp");
+    }
+
+    /**
+     * ELY-434: accept-ocsp-stapling combined with &lt;ocsp&gt; must be rejected at parse time if
+     * the stapling element also carries its own soft-fail, responder-certificate or
+     * responder-keystore.
+     */
+    @Test
+    public void testStaplingConflictingWithOcspIsRejected() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8-stapling-conflicts-with-ocsp.xml");
+        try {
+            ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+            Assert.fail("Expected ConfigXMLParseException for accept-ocsp-stapling conflicting with ocsp");
+        } catch (ConfigXMLParseException expected) {
+            Assert.assertTrue("Expected ELY14011 in: " + expected.getMessage(), expected.getMessage().contains("ELY14011"));
+        }
+    }
+
+    /**
+     * ELY-434: an accept-ocsp-stapling context without a trust-store must be rejected.
+     */
+    @Test
+    public void testStaplingWithoutTrustStoreIsRejected() throws Exception {
+        assertStaplingRejectedWithoutTrustStore("test-wildfly-config-v1_8-stapling-no-trust.xml");
+    }
+
+    /**
+     * ELY-434: a trust-manager without a trust-store is not enough for accept-ocsp-stapling. It must be
+     * rejected at parse time with ELY14009 and an XML location, not with an IllegalArgumentException
+     * from the trust manager builder.
+     */
+    @Test
+    public void testStaplingWithTrustManagerButNoTrustStoreIsRejected() throws Exception {
+        assertStaplingRejectedWithoutTrustStore("test-wildfly-config-v1_8-stapling-trust-manager-no-trust-store.xml");
+    }
+
+    private void assertStaplingRejectedWithoutTrustStore(String resource) throws Exception {
+        URL config = getClass().getResource(resource);
+        try {
+            ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+            Assert.fail("Expected ConfigXMLParseException for accept-ocsp-stapling without a trust-store");
+        } catch (ConfigXMLParseException expected) {
+            Assert.assertTrue("Expected ELY14009 in: " + expected.getMessage(), expected.getMessage().contains("ELY14009"));
+            Assert.assertTrue("Expected a trust-store only message: " + expected.getMessage(), expected.getMessage().contains("requires a \"trust-store\" to be configured"));
+            Assert.assertNotNull("Expected an XML location", expected.getLocation());
+            Assert.assertTrue("Expected a line number in the location: " + expected.getLocation(), expected.getLocation().getLineNumber() > 0);
+        }
+    }
+
+    /**
+     * ELY-434: a responder-keystore specified without a responder-certificate must be rejected.
+     */
+    @Test
+    public void testStaplingResponderKeystoreWithoutCertificateIsRejected() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8-stapling-responder-keystore-no-cert.xml");
+        try {
+            ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+            Assert.fail("Expected ConfigXMLParseException for responder-keystore without responder-certificate");
+        } catch (ConfigXMLParseException expected) {
+            Assert.assertTrue("Expected ELY14010 in: " + expected.getMessage(), expected.getMessage().contains("ELY14010"));
+        }
+    }
+
+    /**
+     * ELY-434: a responder-keystore that names an undefined key-store must be rejected.
+     */
+    @Test
+    public void testStaplingUnknownResponderKeystoreIsRejected() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8-stapling-unknown-responder-keystore.xml");
+        try {
+            ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+            Assert.fail("Expected ConfigXMLParseException for an unknown responder-keystore");
+        } catch (ConfigXMLParseException expected) {
+            Assert.assertTrue("Expected ELY02010 in: " + expected.getMessage(), expected.getMessage().contains("ELY02010"));
+        }
+    }
+
+    /**
+     * ELY-434: a responder-certificate alias that is not present in the responder key-store must be
+     * rejected.
+     */
+    @Test
+    public void testStaplingUnknownResponderCertificateIsRejected() throws Exception {
+        URL config = getClass().getResource("test-wildfly-config-v1_8-stapling-unknown-responder-cert.xml");
+        // The missing alias is detected when the trust manager is built (during parse, since the SSL
+        // contexts are built eagerly), so cover both the parse and the create paths.
+        try {
+            SecurityFactory<AuthenticationContext> authContext = ElytronXmlParser.parseAuthenticationClientConfiguration(config.toURI());
+            checkSSLContext(authContext, "http://stapling-unknown-responder-cert");
+            Assert.fail("Expected ConfigXMLParseException for an unknown responder-certificate alias");
+        } catch (ConfigXMLParseException expected) {
+            Assert.assertTrue("Expected ELY01159 in: " + expected.getMessage(), expected.getMessage().contains("ELY01159"));
+        }
+    }
+    // stability:preview end
+
+    /**
+     * DEFAULT-stability assertion: {@code setAcceptOCSPStapling} must not exist on the builder.
+     * Skipped on the normal (non-DEFAULT) build where the method is present.
+     */
+    @Test
+    public void testSetAcceptOCSPStaplingAbsentAtDefault() throws Exception {
+        boolean methodPresent;
+        try {
+            Method m = X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            methodPresent = (m != null);
+        } catch (NoSuchMethodException e) {
+            methodPresent = false;
+        }
+        Assume.assumeFalse("setAcceptOCSPStapling is present; skipping DEFAULT-only assertion", methodPresent);
+        // If we reach here we are in the DEFAULT build: the method must be absent.
+        try {
+            X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            Assert.fail("setAcceptOCSPStapling must not be present in the DEFAULT build");
+        } catch (NoSuchMethodException expected) {
+            // correct
+        }
+    }
+
+    /**
+     * DEFAULT-stability assertion: the preview namespace {@code urn:elytron:client:preview:1.8} must
+     * be absent from {@code KNOWN_NAMESPACES} when {@code VERSION_1_8_PREVIEW} has been stripped.
+     * Skipped on the normal (non-DEFAULT) build where the namespace is known.
+     */
+    @Test
+    public void testPreviewNamespaceUnknownAtDefault() throws Exception {
+        boolean methodPresent;
+        try {
+            Method m = X509RevocationTrustManager.Builder.class.getMethod("setAcceptOCSPStapling", boolean.class);
+            methodPresent = (m != null);
+        } catch (NoSuchMethodException e) {
+            methodPresent = false;
+        }
+        Assume.assumeFalse("setAcceptOCSPStapling is present; not in DEFAULT build, skipping", methodPresent);
+        Assert.assertFalse(
+                "Preview namespace urn:elytron:client:preview:1.8 must not be in KNOWN_NAMESPACES at DEFAULT",
+                ElytronXmlParser.KNOWN_NAMESPACES.containsKey("urn:elytron:client:preview:1.8"));
     }
 
     private void checkSSLContext(SecurityFactory<AuthenticationContext> authContext, String uri) throws Exception {

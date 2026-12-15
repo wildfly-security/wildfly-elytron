@@ -83,6 +83,11 @@ $ mvn test -Djdk.test.version=21 -Djdk.test.vendor=semeru
 
 For more details, see `toolchains.xml.template`.
 
+### Stability-Level Build
+
+Building with `-Dstability.level=DEFAULT` omits features below the `DEFAULT` stability level, as used for
+the product build. See [STABILITY.md](STABILITY.md).
+
 Issue Tracking
 --------------
 

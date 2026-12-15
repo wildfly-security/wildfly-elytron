@@ -94,6 +94,10 @@
 
         <version.com.fasterxml.jackson>2.21.7</version.com.fasterxml.jackson>
         <version.com.fasterxml.jackson.databind>${version.com.fasterxml.jackson}</version.com.fasterxml.jackson.databind>
+        <version.com.fasterxml.jackson.core>${version.com.fasterxml.jackson}</version.com.fasterxml.jackson.core>
+        <!-- jackson-annotations is only released as major.minor, see jackson-bom. Used where the BOM cannot supply
+             the version, such as the aggregate javadoc additionalDependencies. -->
+        <version.com.fasterxml.jackson.annotations>2.21</version.com.fasterxml.jackson.annotations>
         <version.commons-cli>1.11.0</version.commons-cli>
         <version.jakarta.enterprise>4.0.1</version.jakarta.enterprise>
         <version.org.apache.commons>3.22.0</version.org.apache.commons>
@@ -143,6 +147,12 @@
         <version.org.aesh>2.7</version.org.aesh>
         <version.org.xnio>3.8.16.Final</version.org.xnio>
         <version.org.openclover>4.5.2</version.org.openclover>
+
+        <!-- Stability level build: main source directory relative to each module, used by the aggregate javadoc.
+             The stability-default profile overrides this to the stripped copy. -->
+        <stability.main.sources>src/main/java</stability.main.sources>
+        <!-- Stability level build: files validated against the preview schema. The stability-default profile overrides this to match nothing. -->
+        <stability.preview.xml.include>**/*-v1_8*.xml</stability.preview.xml.include>
 
         <test.level>INFO</test.level>
         <!-- Checkstyle configuration -->
@@ -1520,17 +1530,17 @@
                                 <additionalDependency>
                                     <groupId>com.fasterxml.jackson.core</groupId>
                                     <artifactId>jackson-databind</artifactId>
-                                    <version>${jackson.version.databind}</version>
+                                    <version>${version.com.fasterxml.jackson.databind}</version>
                                 </additionalDependency>
                                 <additionalDependency>
                                     <groupId>com.fasterxml.jackson.core</groupId>
                                     <artifactId>jackson-annotations</artifactId>
-                                    <version>${jackson.version.annotations}</version>
+                                    <version>${version.com.fasterxml.jackson.annotations}</version>
                                 </additionalDependency>
                                 <additionalDependency>
                                     <groupId>com.fasterxml.jackson.core</groupId>
                                     <artifactId>jackson-core</artifactId>
-                                    <version>${jackson.version.core}</version>
+                                    <version>${version.com.fasterxml.jackson.core}</version>
                                 </additionalDependency>
                                 <additionalDependency>
                                     <groupId>jakarta.servlet</groupId>
@@ -1568,73 +1578,73 @@
                             <show>protected</show>
                             <release>11</release>
                             <sourcepath>
-                                ${project.basedir}/asn1/src/main/java/;
-                                ${project.basedir}/audit/src/main/java/;
-                                ${project.basedir}/auth/base/src/main/java/;
-                                ${project.basedir}/auth/client/src/main/java/;
-                                ${project.basedir}/auth/realm/base/src/main/java/;
-                                ${project.basedir}/auth/realm/jdbc/src/main/java/;
-                                ${project.basedir}/auth/realm/ldap/src/main/java/;
-                                ${project.basedir}/auth/realm/token/src/main/java/;
-                                ${project.basedir}/auth/server/base/src/main/java/;
-                                ${project.basedir}/auth/server/http/src/main/java/;
-                                ${project.basedir}/auth/server/sasl/src/main/java/;
-                                ${project.basedir}/auth/util/src/main/java/;
-                                ${project.basedir}/base/src/main/java/;
-                                ${project.basedir}/credential/base/src/main/java/;
-                                ${project.basedir}/credential/store/src/main/java/;
-                                ${project.basedir}/digest/src/main/java/;
-                                ${project.basedir}/encryption/src/main/java/;
-                                ${project.basedir}/http/base/src/main/java/;
-                                ${project.basedir}/http/basic/src/main/java/;
-                                ${project.basedir}/http/bearer/src/main/java/;
-                                ${project.basedir}/http/cert/src/main/java/;
-                                ${project.basedir}/http/digest/src/main/java/;
-                                ${project.basedir}/http/external/src/main/java/;
-                                ${project.basedir}/http/form/src/main/java/;
-                                ${project.basedir}/http/spnego/src/main/java/;
-                                ${project.basedir}/http/sso/src/main/java/;
-                                ${project.basedir}/http/oidc/src/main/java/;
-                                ${project.basedir}/http/util/src/main/java/;
-                                ${project.basedir}/jose/jwk/src/main/java/;
-                                ${project.basedir}/jose/jwks/src/main/java/;
-                                ${project.basedir}/jose/util/src/main/java/;
-                                ${project.basedir}/json-util/src/main/java/;
-                                ${project.basedir}/keystore/src/main/java/;
-                                ${project.basedir}/manager/action/src/main/java/;
+                                ${project.basedir}/asn1/${stability.main.sources}/;
+                                ${project.basedir}/audit/${stability.main.sources}/;
+                                ${project.basedir}/auth/base/${stability.main.sources}/;
+                                ${project.basedir}/auth/client/${stability.main.sources}/;
+                                ${project.basedir}/auth/realm/base/${stability.main.sources}/;
+                                ${project.basedir}/auth/realm/jdbc/${stability.main.sources}/;
+                                ${project.basedir}/auth/realm/ldap/${stability.main.sources}/;
+                                ${project.basedir}/auth/realm/token/${stability.main.sources}/;
+                                ${project.basedir}/auth/server/base/${stability.main.sources}/;
+                                ${project.basedir}/auth/server/http/${stability.main.sources}/;
+                                ${project.basedir}/auth/server/sasl/${stability.main.sources}/;
+                                ${project.basedir}/auth/util/${stability.main.sources}/;
+                                ${project.basedir}/base/${stability.main.sources}/;
+                                ${project.basedir}/credential/base/${stability.main.sources}/;
+                                ${project.basedir}/credential/store/${stability.main.sources}/;
+                                ${project.basedir}/digest/${stability.main.sources}/;
+                                ${project.basedir}/encryption/${stability.main.sources}/;
+                                ${project.basedir}/http/base/${stability.main.sources}/;
+                                ${project.basedir}/http/basic/${stability.main.sources}/;
+                                ${project.basedir}/http/bearer/${stability.main.sources}/;
+                                ${project.basedir}/http/cert/${stability.main.sources}/;
+                                ${project.basedir}/http/digest/${stability.main.sources}/;
+                                ${project.basedir}/http/external/${stability.main.sources}/;
+                                ${project.basedir}/http/form/${stability.main.sources}/;
+                                ${project.basedir}/http/spnego/${stability.main.sources}/;
+                                ${project.basedir}/http/sso/${stability.main.sources}/;
+                                ${project.basedir}/http/oidc/${stability.main.sources}/;
+                                ${project.basedir}/http/util/${stability.main.sources}/;
+                                ${project.basedir}/jose/jwk/${stability.main.sources}/;
+                                ${project.basedir}/jose/jwks/${stability.main.sources}/;
+                                ${project.basedir}/jose/util/${stability.main.sources}/;
+                                ${project.basedir}/json-util/${stability.main.sources}/;
+                                ${project.basedir}/keystore/${stability.main.sources}/;
+                                ${project.basedir}/manager/action/${stability.main.sources}/;
                                 ${project.basedir}/manager/base/src/main/java9/; <!--java9/ must be before java/-->
-                                ${project.basedir}/manager/base/src/main/java/;
-                                ${project.basedir}/mechanism/base/src/main/java/;
-                                ${project.basedir}/mechanism/digest/src/main/java/;
-                                ${project.basedir}/mechanism/gssapi/src/main/java/;
-                                ${project.basedir}/mechanism/http/src/main/java/;
-                                ${project.basedir}/mechanism/oauth2/src/main/java/;
-                                ${project.basedir}/mechanism/scram/src/main/java/;
-                                ${project.basedir}/password/impl/src/main/java/;
-                                ${project.basedir}/permission/src/main/java/;
-                                ${project.basedir}/sasl/anonymous/src/main/java/;
-                                ${project.basedir}/sasl/auth/util/src/main/java/;
-                                ${project.basedir}/sasl/base/src/main/java/;
-                                ${project.basedir}/sasl/digest/src/main/java/;
-                                ${project.basedir}/sasl/entity/src/main/java/;
-                                ${project.basedir}/sasl/external/src/main/java/;
-                                ${project.basedir}/sasl/gs2/src/main/java/;
-                                ${project.basedir}/sasl/gssapi/src/main/java/;
-                                ${project.basedir}/sasl/localuser/src/main/java/;
-                                ${project.basedir}/sasl/oauth2/src/main/java/;
-                                ${project.basedir}/sasl/otp/src/main/java/;
-                                ${project.basedir}/sasl/plain/src/main/java/;
-                                ${project.basedir}/sasl/scram/src/main/java/;
-                                ${project.basedir}/ssl/src/main/java/;
-                                ${project.basedir}/tests/base/src/main/java/;
-                                ${project.basedir}/tests/common/src/main/java/;
-                                ${project.basedir}/tool/src/main/java/;
-                                ${project.basedir}/util/src/main/java/;
-                                ${project.basedir}/x500/base/src/main/java/;
-                                ${project.basedir}/x500/cert/acme/src/main/java/;
-                                ${project.basedir}/x500/cert/base/src/main/java/;
-                                ${project.basedir}/x500/cert/util/src/main/java/;
-                                ${project.basedir}/x500/principal/src/main/java/;
+                                ${project.basedir}/manager/base/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/base/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/digest/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/gssapi/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/http/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/oauth2/${stability.main.sources}/;
+                                ${project.basedir}/mechanism/scram/${stability.main.sources}/;
+                                ${project.basedir}/password/impl/${stability.main.sources}/;
+                                ${project.basedir}/permission/${stability.main.sources}/;
+                                ${project.basedir}/sasl/anonymous/${stability.main.sources}/;
+                                ${project.basedir}/sasl/auth/util/${stability.main.sources}/;
+                                ${project.basedir}/sasl/base/${stability.main.sources}/;
+                                ${project.basedir}/sasl/digest/${stability.main.sources}/;
+                                ${project.basedir}/sasl/entity/${stability.main.sources}/;
+                                ${project.basedir}/sasl/external/${stability.main.sources}/;
+                                ${project.basedir}/sasl/gs2/${stability.main.sources}/;
+                                ${project.basedir}/sasl/gssapi/${stability.main.sources}/;
+                                ${project.basedir}/sasl/localuser/${stability.main.sources}/;
+                                ${project.basedir}/sasl/oauth2/${stability.main.sources}/;
+                                ${project.basedir}/sasl/otp/${stability.main.sources}/;
+                                ${project.basedir}/sasl/plain/${stability.main.sources}/;
+                                ${project.basedir}/sasl/scram/${stability.main.sources}/;
+                                ${project.basedir}/ssl/${stability.main.sources}/;
+                                ${project.basedir}/tests/base/${stability.main.sources}/;
+                                ${project.basedir}/tests/common/${stability.main.sources}/;
+                                ${project.basedir}/tool/${stability.main.sources}/;
+                                ${project.basedir}/util/${stability.main.sources}/;
+                                ${project.basedir}/x500/base/${stability.main.sources}/;
+                                ${project.basedir}/x500/cert/acme/${stability.main.sources}/;
+                                ${project.basedir}/x500/cert/base/${stability.main.sources}/;
+                                ${project.basedir}/x500/cert/util/${stability.main.sources}/;
+                                ${project.basedir}/x500/principal/${stability.main.sources}/;
                             </sourcepath>
                             <sourceFileExcludes>
                                 <exclude>org/wildfly/security/manager/JDKSpecific.java</exclude>
@@ -1731,6 +1741,111 @@
                     </plugin>
                 </plugins>
             </build>
+        </profile>
+
+        <profile>
+            <!--
+            Stability level build. See STABILITY.md.
+            Activated with -Dstability.level=DEFAULT, this omits everything below the DEFAULT stability level
+            from the compiled output. Source regions delimited by comments of the form
+                // stability:preview begin
+                // stability:preview end
+            are removed from copies of the sources and the copies are compiled in place of the originals.
+            -->
+            <id>stability-default</id>
+            <activation>
+                <property>
+                    <name>stability.level</name>
+                    <value>DEFAULT</value>
+                </property>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>stability-strip-sources</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                                <configuration>
+                                    <target>
+                                        <macrodef name="strip-stability">
+                                            <attribute name="from" />
+                                            <attribute name="to" />
+                                            <sequential>
+                                                <delete dir="@{to}" />
+                                                <copy todir="@{to}">
+                                                    <fileset dir="@{from}" includes="**/*.java" erroronmissingdir="false" />
+                                                </copy>
+                                                <replaceregexp match="^[ \t]*//[ \t]*stability:\w+[ \t]+begin[ \t]*\R.*?^[ \t]*//[ \t]*stability:\w+[ \t]+end[ \t]*(\R|\z)" replace="" flags="gms">
+                                                    <fileset dir="@{to}" includes="**/*.java" erroronmissingdir="false" />
+                                                </replaceregexp>
+                                                <!-- Any marker left over after stripping is unbalanced or nested. -->
+                                                <pathconvert property="stability.unbalanced" setonempty="false">
+                                                    <fileset dir="@{to}" includes="**/*.java" erroronmissingdir="false">
+                                                        <containsregexp expression="^[ \t]*//[ \t]*stability:\w+[ \t]+(begin|end)" multiline="true" />
+                                                    </fileset>
+                                                </pathconvert>
+                                                <fail if="stability.unbalanced" message="Unbalanced or nested stability markers in: ${stability.unbalanced}" />
+                                            </sequential>
+                                        </macrodef>
+                                        <strip-stability from="${project.basedir}/src/main/java" to="${project.build.directory}/stripped-sources/main" />
+                                        <strip-stability from="${project.basedir}/src/test/java" to="${project.build.directory}/stripped-sources/test" />
+                                    </target>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>stability-remove-preview-schema</id>
+                                <phase>process-resources</phase>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                                <configuration>
+                                    <target>
+                                        <delete>
+                                            <fileset dir="${project.build.outputDirectory}/schema" includes="*preview*.xsd" erroronmissingdir="false" />
+                                        </delete>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>default-compile</id>
+                                <configuration>
+                                    <compileSourceRoots combine.self="override">
+                                        <root>${project.build.directory}/stripped-sources/main</root>
+                                    </compileSourceRoots>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>default-testCompile</id>
+                                <configuration>
+                                    <compileSourceRoots combine.self="override">
+                                        <root>${project.build.directory}/stripped-sources/test</root>
+                                    </compileSourceRoots>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+            <properties>
+                <!-- The DEFAULT build is a deliberate subset of the full build so a comparison with a release is not meaningful. -->
+                <japicmp.skip>true</japicmp.skip>
+                <!-- Aggregate javadoc is generated from the stripped copies of the sources. -->
+                <stability.main.sources>target/stripped-sources/main</stability.main.sources>
+                <!-- The preview schema is not available, so the preview test fixtures must not be validated. -->
+                <stability.preview.xml.include>**/stability-default-no-preview-fixtures.xml</stability.preview.xml.include>
+            </properties>
         </profile>
     </profiles>
 
