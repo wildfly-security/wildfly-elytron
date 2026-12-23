@@ -217,7 +217,8 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          mvn test -Djdk.test.version=17 -Djdk.test.vendor=semeru -B
+          # OpenJ9 StoreSinking JIT hang workaround - ELY-3104 (removal tracked as ELY-3105)
+          mvn test -Djdk.test.version=17 -Djdk.test.vendor=semeru -Dextra.test.jvm.args="-Xjit:disableStoreSinking" -B
         continue-on-error: true
       
       - name: Publish test results - Java 17 (Semeru) - ${{ matrix.os }}
@@ -267,7 +268,8 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          mvn test -Djdk.test.version=21 -Djdk.test.vendor=semeru -B
+          # OpenJ9 StoreSinking JIT hang workaround - ELY-3104 (removal tracked as ELY-3105)
+          mvn test -Djdk.test.version=21 -Djdk.test.vendor=semeru -Dextra.test.jvm.args="-Xjit:disableStoreSinking" -B
         continue-on-error: true
       
       - name: Publish test results - Java 21 (Semeru) - ${{ matrix.os }}
@@ -317,7 +319,8 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          mvn test -Djdk.test.version=25 -Djdk.test.vendor=semeru -B
+          # OpenJ9 StoreSinking JIT hang workaround - ELY-3104 (removal tracked as ELY-3105)
+          mvn test -Djdk.test.version=25 -Djdk.test.vendor=semeru -Dextra.test.jvm.args="-Xjit:disableStoreSinking" -B
         continue-on-error: true
       
       - name: Publish test results - Java 25 (Semeru) - ${{ matrix.os }}

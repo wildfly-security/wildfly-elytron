@@ -159,6 +159,8 @@
         <!-- Modularized JDK support (various workarounds) - activated via profile -->
         <modular.jdk.args />
         <modular.jdk.props />
+        <!-- Additional JVM arguments for the surefire fork, appended to every argLine (empty by default) -->
+        <extra.test.jvm.args />
     </properties>
 
     <build>
@@ -279,7 +281,7 @@
                         </includes>
                         <childDelegation>true</childDelegation>
                         <reuseForks>false</reuseForks>
-                        <argLine>-javaagent:${settings.localRepository}/org/jmockit/jmockit/${version.jmockit}/jmockit-${version.jmockit}.jar ${modular.jdk.args} ${modular.jdk.props}</argLine>
+                        <argLine>-javaagent:${settings.localRepository}/org/jmockit/jmockit/${version.jmockit}/jmockit-${version.jmockit}.jar ${modular.jdk.args} ${modular.jdk.props} ${extra.test.jvm.args}</argLine>
                         <!-- See also excludedGroups property in profiles -->
                     </configuration>
                 </plugin>
@@ -1473,7 +1475,7 @@
                                         <vendor>${jdk.test.vendor}</vendor>
                                     </jdkToolchain>
                                     <reportsDirectory>${project.build.directory}/surefire-reports-java21-${jdk.test.vendor}</reportsDirectory>
-                                    <argLine>-Djava.security.manager=allow ${modular.jdk.args} ${modular.jdk.props}</argLine>
+                                    <argLine>-Djava.security.manager=allow ${modular.jdk.args} ${modular.jdk.props} ${extra.test.jvm.args}</argLine>
                                 </configuration>
                             </execution>
 
