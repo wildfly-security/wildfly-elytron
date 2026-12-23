@@ -128,7 +128,7 @@
                                 <additionalClasspathElement>${project.build.directory}/classes</additionalClasspathElement>
                             </additionalClasspathElements>
                             <!-- Java 21 requires -Djava.security.manager=allow for SecurityManager tests -->
-                            <argLine>${surefire.security.manager.arg}</argLine>
+                            <argLine>${surefire.security.manager.arg} ${extra.test.jvm.args}</argLine>
                         </configuration>
                     </execution>
                 </executions>

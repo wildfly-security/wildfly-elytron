@@ -137,7 +137,8 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          mvn test -Djdk.test.version=26 -Djdk.test.vendor=semeru -B
+          # OpenJ9 StoreSinking JIT hang workaround - ELY-3104 (removal tracked as ELY-3105)
+          mvn test -Djdk.test.version=26 -Djdk.test.vendor=semeru -Dextra.test.jvm.args="-Xjit:disableStoreSinking" -B
         continue-on-error: true
       
       - name: Publish test results - Java 26 (Semeru) - ${{ matrix.os }}
