@@ -98,7 +98,21 @@ public class JwksCache {
      */
     public PublicKey getAnyKey(URL url, boolean forceRefresh) {
         checkNotNullParam("url", url);
-        return firstValue(getKeys(url, null, forceRefresh));
+        Map.Entry<String, PublicKey> entry = firstEntry(getKeys(url, null, forceRefresh));
+        return entry == null ? null : entry.getValue();
+    }
+
+    /**
+     * Returns the kid and the {@link PublicKey} of the key {@link #getAnyKey(URL)} returns, or {@code null} if no
+     * keys are cached after a fetch attempt. Use this when the kid has to travel with the key, for instance to be
+     * declared in the header of a token encrypted with it. The kid is {@code null} when the JWK carries none.
+     *
+     * @param url the JWKS endpoint URL
+     * @return the kid and public key of any available key, or null
+     */
+    public Map.Entry<String, PublicKey> getAnyEntry(URL url) {
+        checkNotNullParam("url", url);
+        return firstEntry(getKeys(url, null, false));
     }
 
     /**
@@ -222,11 +236,15 @@ public class JwksCache {
         }
     }
 
-    private static PublicKey firstValue(Map<String, PublicKey> keys) {
+    /**
+     * The first key in the order the parser produced, which for the default parser is the one best suited to the
+     * configured {@link JwksConfig#getPreferredAlgorithm() preferred algorithm}.
+     */
+    private static Map.Entry<String, PublicKey> firstEntry(Map<String, PublicKey> keys) {
         if (keys.isEmpty()) {
             return null;
         }
-        Iterator<PublicKey> it = keys.values().iterator();
+        Iterator<Map.Entry<String, PublicKey>> it = keys.entrySet().iterator();
         return it.next();
     }
 

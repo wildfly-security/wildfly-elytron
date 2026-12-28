@@ -34,6 +34,10 @@ import org.wildfly.security.jose.jwks.JwksConfig;
  * from an OpenID provider by sending a request to the provider's {@code jwks_uri}
  * when needed.
  *
+ * <p>Among the provider's encryption keys, the one registered for the configured
+ * {@code request-object-encryption-alg-value} is preferred, since a provider that registers one key per
+ * algorithm cannot decrypt a token encrypted with the key of another algorithm.
+ *
  * @author <a href="mailto:prpaul@redhat.com">Prarthona Paul</a>
  * */
 class JWKEncPublicKeyLocator implements PublicKeyLocator {
@@ -42,11 +46,23 @@ class JWKEncPublicKeyLocator implements PublicKeyLocator {
 
     @Override
     public PublicKey getPublicKey(String kid, OidcClientConfiguration config) {
+        Map.Entry<String, PublicKey> entry = getPublicKeyEntry(config);
+        return entry == null ? null : entry.getValue();
+    }
+
+    /**
+     * The kid and public key to encrypt with, or {@code null} if the provider exposes no usable encryption key.
+     * The kid is {@code null} when the chosen JWK carries none.
+     *
+     * @param config the OpenID Connect client configuration
+     * @return the kid and public key to encrypt with, or null
+     */
+    Map.Entry<String, PublicKey> getPublicKeyEntry(OidcClientConfiguration config) {
         URL jwksUrl = resolveJwksUrl(config);
         if (jwksUrl == null) {
             return null;
         }
-        return ensureInitialized(config).getAnyKey(jwksUrl);
+        return ensureInitialized(config).getAnyEntry(jwksUrl);
     }
 
     @Override
@@ -68,6 +84,7 @@ class JWKEncPublicKeyLocator implements PublicKeyLocator {
                             .fetcher(new ApacheHttpJwksFetcher(config.getClient(),
                                     Map.of("Accept", "application/json")))
                             .keyFilter(FOR_ENCRYPTION)
+                            .preferredAlgorithm(config.getRequestObjectEncryptionAlgValue())
                             .cacheTtlMs(config.getPublicKeyCacheTtl() * 1000L)
                             .minTimeBetweenRequestsMs(config.getMinTimeBetweenJwksRequests() * 1000L)
                             .preserveStaleOnFailure(true)

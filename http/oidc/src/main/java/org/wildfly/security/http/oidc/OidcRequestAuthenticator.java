@@ -656,8 +656,12 @@ public class OidcRequestAuthenticator {
             jsonEncryption.setAlgorithmConstraints(new AlgorithmConstraints(AlgorithmConstraints.ConstraintType.PERMIT, deployment.getRequestObjectEncryptionAlgValue(), deployment.getRequestObjectEncryptionEncValue()));
             jsonEncryption.setAlgorithmHeaderValue(deployment.getRequestObjectEncryptionAlgValue());
             jsonEncryption.setEncryptionMethodHeaderParameter(deployment.getRequestObjectEncryptionEncValue());
-            PublicKey encPublicKey = deployment.getEncryptionPublicKeyLocator().getPublicKey(null, deployment);
-            jsonEncryption.setKey(encPublicKey);
+            Map.Entry<String, PublicKey> encKey = deployment.getEncryptionPublicKeyLocator()
+                    .getPublicKeyEntry(deployment);
+            jsonEncryption.setKey(encKey == null ? null : encKey.getValue());
+            if (encKey != null && encKey.getKey() != null) {
+                jsonEncryption.setKeyIdHeaderValue(encKey.getKey());
+            }
             return jsonEncryption;
         }
     }

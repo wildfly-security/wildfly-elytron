@@ -9,6 +9,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.wildfly.security.jose.jwk.JsonWebKeySetUtil.FOR_ENCRYPTION;
 import static org.wildfly.security.jose.jwk.JsonWebKeySetUtil.FOR_SIGNATURE_VALIDATION;
 
 import java.math.BigInteger;
@@ -1035,8 +1036,84 @@ public class JwksCacheTest {
     }
 
     // ------------------------------------------------------------------ //
+    //  Preferred algorithm and getAnyEntry()                              //
+    // ------------------------------------------------------------------ //
+
+    @Test
+    public void testPreferredAlgorithmWinsOverDocumentOrder() throws Exception {
+        byte[] response = jwksBytes(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-256", rsaKeyPair2, "enc", "RSA-OAEP-256"));
+
+        assertEquals(rsaKeyPair2.getPublic(),
+                new JwksCache(encConfig(url -> response, "RSA-OAEP-256")).getAnyKey(url1));
+        assertEquals(rsaKeyPair1.getPublic(),
+                new JwksCache(encConfig(url -> response, "RSA-OAEP")).getAnyKey(url1));
+    }
+
+    @Test
+    public void testKeyWithoutAlgorithmPreferredOverMismatchedKey() throws Exception {
+        byte[] response = jwksBytes(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-any", rsaKeyPair2, "enc", null));
+        JwksCache cache = new JwksCache(encConfig(url -> response, "RSA-OAEP-256"));
+
+        assertEquals(rsaKeyPair2.getPublic(), cache.getAnyKey(url1));
+    }
+
+    @Test
+    public void testPreferredAlgorithmFallsBackToAnyKeyWhenNoneMatches() throws Exception {
+        byte[] response = jwksBytes(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-2", rsaKeyPair2, "enc", "RSA-OAEP"));
+        JwksCache cache = new JwksCache(encConfig(url -> response, "ECDH-ES"));
+
+        assertEquals(rsaKeyPair1.getPublic(), cache.getAnyKey(url1));
+    }
+
+    @Test
+    public void testWithoutPreferredAlgorithmKeysKeepDocumentOrder() throws Exception {
+        byte[] response = jwksBytes(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-256", rsaKeyPair2, "enc", "RSA-OAEP-256"));
+        JwksCache cache = new JwksCache(encConfig(url -> response, null));
+
+        assertEquals(rsaKeyPair1.getPublic(), cache.getAnyKey(url1));
+    }
+
+    @Test
+    public void testGetAnyEntryReturnsKidOfTheSelectedKey() throws Exception {
+        byte[] response = jwksBytes(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-256", rsaKeyPair2, "enc", "RSA-OAEP-256"));
+        JwksCache cache = new JwksCache(encConfig(url -> response, "RSA-OAEP-256"));
+
+        Map.Entry<String, PublicKey> entry = cache.getAnyEntry(url1);
+        assertNotNull(entry);
+        assertEquals("kid-oaep-256", entry.getKey());
+        assertEquals(rsaKeyPair2.getPublic(), entry.getValue());
+    }
+
+    @Test
+    public void testGetAnyEntryEmptyJwksReturnsNull() throws Exception {
+        JwksCache cache = new JwksCache(encConfig(url -> jwksBytes(), "RSA-OAEP-256"));
+
+        assertNull(cache.getAnyEntry(url1));
+    }
+
+    // ------------------------------------------------------------------ //
     //  Test infrastructure                                                //
     // ------------------------------------------------------------------ //
+
+    private static JwksConfig encConfig(JwksFetcher fetcher, String preferredAlgorithm) {
+        return JwksConfig.builder()
+                .fetcher(fetcher)
+                .keyFilter(FOR_ENCRYPTION)
+                .preferredAlgorithm(preferredAlgorithm)
+                .cacheTtlMs(5000)
+                .minTimeBetweenRequestsMs(0)
+                .build();
+    }
 
     private static JwksConfig sigConfig(JwksFetcher fetcher, long ttlMs, long minTimeMs) {
         return JwksConfig.builder()
@@ -1053,11 +1130,16 @@ public class JwksCacheTest {
     }
 
     private static String rsaJwkJson(String kid, KeyPair keyPair, String use) {
+        return rsaJwkJson(kid, keyPair, use, null);
+    }
+
+    private static String rsaJwkJson(String kid, KeyPair keyPair, String use, String alg) {
         RSAPublicKey pub = (RSAPublicKey) keyPair.getPublic();
         return "{" +
                 "\"kty\":\"RSA\"," +
                 "\"kid\":\"" + kid + "\"," +
                 "\"use\":\"" + use + "\"," +
+                (alg == null ? "" : "\"alg\":\"" + alg + "\",") +
                 "\"n\":\"" + base64urlUInt(pub.getModulus()) + "\"," +
                 "\"e\":\"" + base64urlUInt(pub.getPublicExponent()) + "\"" +
                 "}";
