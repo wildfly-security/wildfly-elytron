@@ -17,6 +17,7 @@ import java.security.PublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Map;
 
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -95,6 +96,54 @@ public class JWKEncPublicKeyLocatorTest {
         OidcClientConfiguration config = createConfig(300, 0);
         PublicKey result = locator.getPublicKey("any", config);
         assertNull(result);
+    }
+
+    // ------------------------------------------------------------------ //
+    //  Selection by the configured encryption algorithm                   //
+    // ------------------------------------------------------------------ //
+
+    @Test
+    public void testKeyRegisteredForTheConfiguredAlgorithmIsSelected() throws Exception {
+        server.enqueue(jwksResponse(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-256", rsaKeyPair2, "enc", "RSA-OAEP-256")));
+
+        OidcClientConfiguration config = createConfig(300, 0);
+        config.requestObjectEncryptionAlgValue = "RSA-OAEP-256";
+
+        Map.Entry<String, PublicKey> entry = locator.getPublicKeyEntry(config);
+        assertNotNull(entry);
+        assertEquals("kid-oaep-256", entry.getKey());
+        assertEquals(rsaKeyPair2.getPublic(), entry.getValue());
+    }
+
+    @Test
+    public void testNoEncryptionAlgorithmConfiguredKeepsFirstKey() throws Exception {
+        server.enqueue(jwksResponse(
+                rsaJwkJson("kid-oaep", rsaKeyPair1, "enc", "RSA-OAEP"),
+                rsaJwkJson("kid-oaep-256", rsaKeyPair2, "enc", "RSA-OAEP-256")));
+
+        OidcClientConfiguration config = createConfig(300, 0);
+
+        assertEquals(rsaKeyPair1.getPublic(), locator.getPublicKey(null, config));
+    }
+
+    @Test
+    public void testGetPublicKeyEntryIsNullWhenNoEncryptionKeyExists() throws Exception {
+        server.enqueue(jwksResponse(rsaJwkJson("kid-sig", rsaKeyPair1, "sig")));
+
+        OidcClientConfiguration config = createConfig(300, 0);
+        config.requestObjectEncryptionAlgValue = "RSA-OAEP-256";
+
+        assertNull(locator.getPublicKeyEntry(config));
+    }
+
+    @Test
+    public void testGetPublicKeyEntryIsNullForMalformedJwksUrl() throws Exception {
+        OidcClientConfiguration config = createConfig(300, 0);
+        config.jwksUrl = "not a url";
+
+        assertNull(locator.getPublicKeyEntry(config));
     }
 
     // ------------------------------------------------------------------ //
@@ -219,11 +268,16 @@ public class JWKEncPublicKeyLocatorTest {
     }
 
     private static String rsaJwkJson(String kid, KeyPair keyPair, String use) {
+        return rsaJwkJson(kid, keyPair, use, null);
+    }
+
+    private static String rsaJwkJson(String kid, KeyPair keyPair, String use, String alg) {
         RSAPublicKey pub = (RSAPublicKey) keyPair.getPublic();
         return "{" +
                 "\"kty\":\"RSA\"," +
                 "\"kid\":\"" + kid + "\"," +
                 "\"use\":\"" + use + "\"," +
+                (alg == null ? "" : "\"alg\":\"" + alg + "\",") +
                 "\"n\":\"" + base64urlUInt(pub.getModulus()) + "\"," +
                 "\"e\":\"" + base64urlUInt(pub.getPublicExponent()) + "\"" +
                 "}";
